@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Event, EventStore } from '../core/events.ts';
 import { Business, mergeSettings, money, text } from '../core/business.ts';
+import { dayOf, pounds } from '../core/contact.ts';
 export { expectedCash } from '../core/business.ts';
 
 export type LoungeSettings = { shopName: string; minimumMinutes: number; roundTo: number };
@@ -76,6 +77,12 @@ export class Lounge extends Business {
 
   playOn(stationId: string) {
     return [...this.plays.values()].find((p) => p.stationId === stationId && p.endedAt === undefined);
+  }
+
+  summary(): [string, string][] {
+    const today = dayOf(this.store.now());
+    const done = [...this.plays.values()].filter((p) => p.endedAt && !p.voided && dayOf(p.endedAt) === today);
+    return [['تحصيل النهارده', pounds(done.reduce((a, p) => a + (p.total ?? 0), 0))], ['أجهزة شغالة', String([...this.stations.keys()].filter((id) => this.playOn(id)).length)]];
   }
 
   view(actor: string) {

@@ -5,6 +5,10 @@ import { EventStore } from '../src/core/events.ts';
 import { pushPending } from '../src/core/sync.ts';
 import { createCloud } from '../src/cloud/server.ts';
 import { createHub } from '../src/hub/server.ts';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { restore } from '../src/hub/restore.ts';
+import { Lounge } from '../src/lounge/domain.ts';
 
 const listen = (server: Server) =>
   new Promise<string>((ok) => server.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(server.address() as any).port}`)));
@@ -48,4 +52,27 @@ test('the hub requires login and rejects non-JSON posts', async (t) => {
   const state = (await (await fetch(url + '/api/state', { headers: auth })).json()) as any;
   assert.equal(state.shift.cashier, 'a');
   assert.ok(!JSON.stringify(state).includes('pinHash'));
+});
+
+test('a new machine is rebuilt from the cloud, and the owner sees a summary', async () => {
+  const shop = new EventStore(':memory:', { siteId: 'shop', deviceId: 'hub' });
+  const app = new Lounge(shop);
+  app.addUser(null, { name: 'صاحب', pin: '1234', role: 'owner' });
+  const cloud = createCloud(new EventStore(':memory:', { siteId: 'cloud', deviceId: 'cloud' }), new Map([['token-1234567890ab', 'shop']]), new Map([['shop', 'lounge']]));
+  cloud.listen(0);
+  await once(cloud, 'listening');
+  const url = `http://127.0.0.1:${(cloud.address() as AddressInfo).port}`;
+  try {
+    await pushPending(shop, url, 'token-1234567890ab');
+    const fresh = new EventStore(':memory:', { siteId: 'shop', deviceId: 'hub' });
+    assert.equal(await restore(fresh, url, 'token-1234567890ab'), 1);
+    assert.equal(new Lounge(fresh).users.size, 1);
+    await assert.rejects(restore(fresh, url, 'token-1234567890ab'), /فاضية/);
+    const res = await fetch(url + '/summary', { headers: { authorization: 'Bearer token-1234567890ab' } });
+    assert.equal(((await res.json()) as any).rows.length, 2);
+    assert.equal((await fetch(url + '/summary')).status, 401);
+  } finally {
+    cloud.close();
+    cloud.closeAllConnections();
+  }
 });

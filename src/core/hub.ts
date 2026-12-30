@@ -1,5 +1,6 @@
 // The main computer of a business. The same server can run on a local machine or online behind HTTPS.
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { Sessions } from './auth.ts';
@@ -11,7 +12,7 @@ import type { Business } from './business.ts';
 const isLocal = (req: IncomingMessage) =>
   ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') && !req.headers['x-forwarded-for'];
 
-export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL, opts: { setupCode?: string } = {}) {
+export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL, opts: { setupCode?: string; tls?: { key: Buffer; cert: Buffer }; sync?: boolean } = {}) {
   const sessions = new Sessions();
   const web = (name: string) => readFileSync(new URL(`./web/${name}`, import.meta.url));
   const shell: [string, Buffer] = ['text/html', web('shell.html')];
@@ -19,6 +20,9 @@ export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL
     '/': shell,
     '/app.js': ['text/javascript', web('app.js')],
     '/app.css': ['text/css', web('app.css')],
+    // Lets a phone add the screen to its home screen like an app.
+    '/manifest.json': ['application/manifest+json', web('manifest.json')],
+    '/icon.svg': ['image/svg+xml', web('icon.svg')],
     '/product.js': ['text/javascript', readFileSync(uiUrl)],
   };
   if (app.publicData) {
@@ -27,7 +31,7 @@ export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL
   }
   const allowed = (list: readonly string[], name: unknown): name is string => typeof name === 'string' && list.includes(name);
 
-  return createServer(async (req, res) => {
+  const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const path = new URL(req.url ?? '/', 'http://hub').pathname;
       if (req.method === 'GET' && files[path]) {
@@ -41,7 +45,7 @@ export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL
       if (req.method === 'GET' && path === '/api/setup') return sendJson(res, 200, { needed: app.users.size === 0, code: !!opts.setupCode });
       if (req.method === 'GET' && path === '/api/public' && app.publicData) return sendJson(res, 200, app.publicData());
       if (req.method === 'GET' && path === '/api/state') {
-        return known ? sendJson(res, 200, app.view(known)) : sendJson(res, 401, { error: 'سجل دخول' });
+        return known ? sendJson(res, 200, { ...app.view(known), sync: !!opts.sync }) : sendJson(res, 401, { error: 'سجل دخول' });
       }
       if (req.method === 'GET' && path === '/api/backup') {
         if (!known || app.users.get(known)!.role !== 'owner') return sendJson(res, 401, { error: 'لصاحب المكان بس' });
@@ -80,5 +84,6 @@ export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL
     } catch (err) {
       sendJson(res, 400, { error: (err as Error).message });
     }
-  });
+  };
+  return opts.tls ? createSecureServer(opts.tls, handler) : createServer(handler);
 }

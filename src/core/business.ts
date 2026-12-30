@@ -27,7 +27,7 @@ export function mergeSettings<T extends object>(input: Record<string, unknown>, 
     const value = input[key];
     if (value === undefined) continue;
     if (typeof value !== typeof fallback) throw new Error('قيمة غير صحيحة في الإعدادات');
-    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0)) throw new Error('رقم غير صحيح في الإعدادات');
+    if (typeof value === 'number' && (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER || (Number.isInteger(fallback) && !/Percent$/.test(key) && !Number.isInteger(value)))) throw new Error('رقم غير صحيح في الإعدادات');
     if (typeof value === 'string' && value.length > 300) throw new Error('النص طويل');
     next[key] = typeof value === 'string' ? value.trim() : value;
   }
@@ -50,6 +50,8 @@ export abstract class Business {
   abstract commands: readonly string[];
   abstract queries: readonly string[];
   abstract view(actor: string): Record<string, unknown>;
+  /** A few headline numbers for the owner's remote dashboard. */
+  abstract summary(): [string, string][];
   protected abstract applyOwn(e: Event): void;
 
   constructor(store: EventStore) {

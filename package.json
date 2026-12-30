@@ -8,7 +8,8 @@
   "scripts": {
     "test": "node --test test/*.test.ts",
     "hub": "node src/hub/main.ts",
-    "cloud": "node src/cloud/main.ts"
+    "cloud": "node src/cloud/main.ts",
+    "restore": "node src/hub/restore.ts"
   },
   "dependencies": {
     "qrcode-generator": "^2.0.4"

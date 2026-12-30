@@ -5,6 +5,8 @@ import type { Event, EventStore } from '../core/events.ts';
 import { Business, money, text } from '../core/business.ts';
 import type { Role } from '../core/auth.ts';
 import { DEFAULTS, checkSettings, fill, firstMonthFee, lastMonthFee, type Settings } from './settings.ts';
+import { dayOf, egyptPhone, latinDigits, monthOf, pounds, whatsappLink } from '../core/contact.ts';
+export { dayOf, egyptPhone, latinDigits, monthOf, whatsappLink };
 
 export type Billing = 'monthly' | 'session';
 export type Group = {
@@ -29,28 +31,11 @@ export type Enrollment = {
 export type Attendance = { studentId: string; groupId: string; day: string; fee: number };
 export type Payment = { id: string; studentId: string; groupId: string; amount: number; at: number; voided?: boolean };
 
-const cairo = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-export const dayOf = (at: number) => cairo.format(at); // YYYY-MM-DD
-export const monthOf = (at: number) => dayOf(at).slice(0, 7);
-
 export function monthsBetween(from: string, to: string): number {
   const [fy, fm] = from.split('-').map(Number);
   const [ty, tm] = to.split('-').map(Number);
   return Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
 }
-
-/** Card readers type through the keyboard, which may be switched to Arabic digits. */
-export const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).trim();
-
-export function egyptPhone(value: unknown, label: string, required: boolean): string {
-  const phone = latinDigits(String(value ?? '')).replace(/[\s-]/g, '');
-  if (!phone && !required) return '';
-  if (!/^01\d{9}$/.test(phone)) throw new Error(`${label}: رقم موبايل مصري من 11 رقم`);
-  return phone;
-}
-
-/** Opens WhatsApp with the message ready; the user presses send. No API account needed. */
-export const whatsappLink = (phone: string, message: string) => `https://wa.me/2${phone}?text=${encodeURIComponent(message)}`;
 
 export class Center extends Business {
   groups = new Map<string, Group>();
@@ -365,6 +350,12 @@ export class Center extends Business {
         qr.make();
         return { name: s.name, code: s.code, svg: qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) };
       });
+  }
+
+  summary(): [string, string][] {
+    const today = dayOf(this.store.now());
+    const report = [...this.payments.values()].filter((p) => !p.voided && dayOf(p.at) === today);
+    return [['تحصيل النهارده', pounds(report.reduce((a, p) => a + p.amount, 0))], ['حضور النهارده', String(this.attendance.filter((a) => dayOf(a.at) === today).length)], ['عدد الطلاب', String(this.students.size)]];
   }
 
   view(actor: string) {

@@ -179,7 +179,7 @@ async function render() {
   if (mine !== turn) return; // a newer render started while this one was loading
   $('title').textContent = state.settings?.shopName || state.settings?.centerName || product.title;
   $('status').textContent = [state.me.name, state.shift ? 'وردية ' + state.shift.cashier : product.noDrawer ? '' : 'مفيش وردية',
-    state.pending ? state.pending + ' عملية لسه ما اترفعتش' : 'كله متزامن'].filter(Boolean).join(' · ');
+    state.sync && (state.pending ? state.pending + ' عملية لسه ما اترفعتش' : 'كله متزامن')].filter(Boolean).join(' · ');
   $('app').replaceChildren(el('nav', {}, tabs.map((t) => el('button', { type: 'button', textContent: t.label, ariaCurrent: t.id === tab ? 'page' : 'false',
       onclick: () => { tab = t.id; dirty = false; render(); } }))),
     ...[product.noDrawer || current.id === 'account' ? null : drawer(), ...content].filter(Boolean));
@@ -200,7 +200,28 @@ const itemFields = (i = {}, pharmacy) => [
 /** A search box that also takes a barcode reader: it types the code and presses Enter. */
 function searchBox(onEnter) {
   const box = el('input', { id: 'search', value: itemSearch, placeholder: 'باركود أو اسم الصنف', ariaLabel: 'بحث' });
-  return el('form', { onsubmit: async (e) => { e.preventDefault(); itemSearch = box.value; await onEnter?.(); box.blur(); render(); } }, box);
+  const form = el('form', { onsubmit: async (e) => { e.preventDefault(); itemSearch = box.value; await onEnter?.(); box.blur(); render(); } }, box);
+  // Phone camera scanning: only in browsers that have a barcode detector, and only over HTTPS.
+  return 'BarcodeDetector' in window && isSecureContext ? row(form, btn('كاميرا', () => scan((code) => { box.value = code; form.requestSubmit(); }))) : form;
+}
+
+async function scan(found) {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  catch { return toast('الكاميرا مش متاحة'); }
+  const video = el('video', { muted: true, playsInline: true, srcObject: stream });
+  const dlg = $('dlg');
+  $('form').onsubmit = null;
+  $('form').replaceChildren(video, btn('رجوع', () => dlg.close()));
+  dlg.addEventListener('close', () => stream.getTracks().forEach((t) => t.stop()), { once: true });
+  dlg.showModal();
+  await video.play();
+  const detector = new BarcodeDetector();
+  while (dlg.open) {
+    const [hit] = await detector.detect(video).catch(() => []);
+    if (hit) { dlg.close(); return found(hit.rawValue); }
+    await new Promise((ok) => setTimeout(ok, 200));
+  }
 }
 
 function addToBasket(item) {

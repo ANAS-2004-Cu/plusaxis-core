@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { EventStore } from '../core/events.ts';
 import { pushPending } from '../core/sync.ts';
 import { backup } from '../core/backup.ts';
@@ -9,7 +10,8 @@ if (!Object.hasOwn(PRODUCTS, product)) throw new Error(`PRODUCT must be one of: 
 const store = new EventStore(env.DB_PATH ?? `${product}.db`, { siteId: env.SITE_ID ?? 'site-1', deviceId: env.DEVICE_ID ?? 'hub' });
 const port = Number(env.PORT ?? 4100);
 
-createHub(store, product, { setupCode: env.SETUP_CODE }).listen(port, env.HOST, () => console.log(`PlusAxis ${product}: http://localhost:${port}`));
+const tls = env.TLS_KEY && env.TLS_CERT ? { key: readFileSync(env.TLS_KEY), cert: readFileSync(env.TLS_CERT) } : undefined;
+createHub(store, product, { setupCode: env.SETUP_CODE, tls, sync: !!(env.CLOUD_URL && env.SITE_TOKEN) }).listen(port, env.HOST, () => console.log(`PlusAxis ${product}: ${tls ? 'https' : 'http'}://localhost:${port}`));
 
 // A copy at every start and every six hours.
 const copy = () => {

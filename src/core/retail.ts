@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Event, EventStore } from './events.ts';
 import { Business, mergeSettings, money, text } from './business.ts';
+import { dayOf, isDate, pounds } from './contact.ts';
 
 export type Item = { id: string; name: string; barcode: string; unit: string; price: number; min: number; ingredient: string };
 export type Batch = { qty: number; expiry: string; cost: number };
@@ -15,14 +16,10 @@ export type Sale = {
 export type RetailSettings = { shopName: string; allowNegative: boolean; expiryWarningDays: number; maxCashierDiscountPercent: number };
 export const RETAIL_DEFAULTS: RetailSettings = { shopName: 'المحل', allowNegative: false, expiryWarningDays: 90, maxCashierDiscountPercent: 0 };
 
-const cairo = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-export const dayOf = (at: number) => cairo.format(at);
-
 export function count(value: unknown, label = 'الكمية'): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1_000_000_000) throw new Error(`${label} غير صحيحة`);
   return value as number;
 }
-const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 
 export abstract class Retail extends Business {
   items = new Map<string, Item>();
@@ -333,6 +330,14 @@ export abstract class Retail extends Business {
   customers(actor: string) {
     this.need(actor);
     return [...this.debts].filter(([, owed]) => owed !== 0).map(([name, owed]) => ({ name, owed }));
+  }
+
+  summary(): [string, string][] {
+    const today = dayOf(this.store.now());
+    const sales = [...this.sales.values()].filter((s) => !s.returned && dayOf(s.at) === today);
+    const owed = [...this.debts.values()].reduce((a, b) => a + b, 0);
+    return [['مبيعات النهارده', pounds(sales.reduce((a, s) => a + s.total, 0))], ['عدد الفواتير', String(sales.length)], ['آجل على العملاء', pounds(owed)],
+      ['أصناف ناقصة', String([...this.items.values()].filter((i) => i.min > 0 && this.quantity(i.id) <= i.min).length)]];
   }
 
   view(actor: string) {

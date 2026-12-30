@@ -41,3 +41,8 @@
     #paper { display:block; }
     .receipt { width:72mm; font-size:12px; }
   }
+  progress { width:100%; }
+  @media print { .sheet { font-size:12px; } .sheet td, .sheet th { border:1px solid #000; color:#000; } }
+  nav { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  nav button { flex:0 0 auto; white-space:nowrap; }
+  video { width:100%; }
