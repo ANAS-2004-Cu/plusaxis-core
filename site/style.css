@@ -1,0 +1,63 @@
+@font-face{font-family:'Alexandria';src:url(fonts/alexandria-arabic-700-normal.woff2) format('woff2');font-weight:700;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:'Alexandria';src:url(fonts/alexandria-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:'Plex';src:url(fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2) format('woff2');font-weight:400;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:'Plex';src:url(fonts/ibm-plex-sans-arabic-latin-400-normal.woff2) format('woff2');font-weight:400;font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:'Plex';src:url(fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2) format('woff2');font-weight:600;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:'Plex';src:url(fonts/ibm-plex-sans-arabic-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+
+:root{--red:#e61e25;--red-ink:#c4151b;--ink:#111316;--soft:#4c525c;--paper:#fff;--tint:#f2f3f5;--dark:#1d2128;--gap:clamp(64px,10vw,128px);--side:max(20px,calc((100% - 1080px)/2))}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{font:400 1.0625rem/1.75 Plex,Tahoma,sans-serif;color:var(--ink);background:var(--paper)}
+h1,h2{font-family:Alexandria,Plex,sans-serif;line-height:1.35;text-wrap:balance}
+h1{font-size:clamp(2.25rem,7.5vw,4.75rem)}
+h2{font-size:clamp(1.5rem,3.6vw,2.4rem)}
+a{color:inherit;text-underline-offset:4px}
+img{max-width:100%;height:auto}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.skip{position:absolute;top:-100px}.skip:focus{top:8px;right:8px;background:#fff;padding:8px;z-index:3}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--paper);padding:10px var(--side);padding-top:max(10px,env(safe-area-inset-top))}
+header img{width:112px;display:block}
+nav{display:flex;align-items:center;gap:clamp(12px,3vw,28px)}
+nav a{text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 24px;border:0;border-radius:8px;background:var(--red-ink);color:#fff;font:600 1rem Plex,Tahoma,sans-serif;text-decoration:none;cursor:pointer}
+.button:hover{background:var(--ink)}
+nav .button{min-height:40px;padding:0 16px}
+section{padding:var(--gap) var(--side)}
+.opening{background:var(--dark);color:#fff;min-height:min(78vh,640px);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:24px}
+.opening p{font-size:1.2rem;max-width:34ch;color:#d5d8de}
+.index h2{margin-bottom:24px}
+.index ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));column-gap:40px}
+.index a{display:block;padding:14px 0;font:700 1.15rem Alexandria,Plex,sans-serif;text-decoration:none;border-bottom:1px solid #d9dce1}
+.index a:hover{color:var(--red-ink)}
+.product{display:grid;gap:40px;align-items:center}
+.product:nth-of-type(odd){background:var(--tint)}
+.who{font-weight:600;color:var(--red-ink)}
+.product h2{margin:4px 0 12px}
+.lead{color:var(--soft);max-width:42ch}
+.product ul{margin:20px 0 28px;padding-inline-start:20px}
+.product li{margin-bottom:6px}
+figure{justify-self:center;width:min(300px,100%)}
+figure img{display:block;width:100%;border:8px solid var(--ink);border-radius:32px;background:var(--ink)}
+figcaption{font-size:.85rem;color:var(--soft);text-align:center;margin-top:10px}
+@media(min-width:820px){.product{grid-template-columns:1fr 320px;gap:80px}.product.flip{grid-template-columns:320px 1fr}.product.flip figure{order:-1}}
+.run{background:var(--red-ink);color:#fff}
+.run dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:32px;margin-top:32px}
+.run dt{font:700 1.2rem Alexandria,Plex,sans-serif;margin-bottom:6px}
+.services p{margin:8px 0 24px}
+.services ul{list-style:none;margin-bottom:24px}
+.services li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 24px;padding:18px 0;border-bottom:1px solid #d9dce1}
+.services strong{font:700 1.25rem Alexandria,Plex,sans-serif}
+.services span{color:var(--soft)}
+.start{background:var(--tint)}
+.start ol{margin-top:24px;padding-inline-start:24px;max-width:60ch}
+.start li{margin-bottom:16px}
+.contact form{display:grid;gap:16px;max-width:420px;margin-top:24px}
+label{display:grid;gap:6px;font-weight:600}
+input,select{font:inherit;min-height:48px;padding:0 12px;border:1px solid #8a909b;border-radius:8px;background:#fff;color:var(--ink);width:100%}
+.contact p{margin-top:20px}
+footer{background:var(--ink);color:#fff;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding:32px var(--side) max(32px,env(safe-area-inset-bottom))}
+footer img{width:126px}
+@media(max-width:420px){nav a[href="#services"]{display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
