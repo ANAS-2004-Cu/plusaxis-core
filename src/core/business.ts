@@ -80,6 +80,10 @@ export abstract class Business {
     return shift;
   }
 
+  protected seesCash(role: Role) {
+    return role === 'owner';
+  }
+
   /** The part of the screen state that every product has. */
   protected baseView(actor: string) {
     const user = this.users.get(actor)!;
@@ -89,7 +93,7 @@ export abstract class Business {
       me: { name: user.name, role: user.role },
       pending: this.store.pendingCount(),
       // The expected cash is hidden from cashiers so the drawer count stays honest.
-      shift: shift ? { cashier: shift.cashier, expected: user.role === 'owner' ? expectedCash(shift) : null } : null,
+      shift: shift ? { cashier: shift.cashier, expected: this.seesCash(user.role) ? expectedCash(shift) : null } : null,
     };
   }
 

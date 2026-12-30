@@ -79,3 +79,41 @@ test('the roster prepares guardian messages, and everything survives a restart',
   assert.throws(() => again.addStudent('استقبال', { name: 'x', guardianPhone: '01012345678', code: s.code }), /طالب تاني/);
   assert.throws(() => again.addStudent('استقبال', { name: 'x', guardianPhone: '123' }), /موبايل/);
 });
+
+test('the owner chooses how the first and last month are charged', () => {
+  const { clock, app, monthly, s } = center(); // 10 January, 31 days
+  app.saveSettings('صاحب', { firstMonth: 'prorated', lastMonth: 'prorated' });
+  assert.equal(app.enroll('استقبال', { studentId: s.id, groupId: monthly }).firstFee, 21300); // 22 of 31 days
+  clock.t += days(31); // 10 February
+  assert.equal(app.balance(s.id, monthly), 51300);
+  app.unenroll('صاحب', { studentId: s.id, groupId: monthly });
+  assert.equal(app.balance(s.id, monthly), 21300 + 10800); // 10 of 28 days
+  app.saveSettings('صاحب', { firstMonth: 'full', lastMonth: 'full' });
+  assert.equal(app.balance(s.id, monthly), 32100, 'old dues do not change');
+});
+
+test('half and free after the cutoff day, and re-joining is not charged twice', () => {
+  const { app, monthly, single, s } = center();
+  app.saveSettings('صاحب', { firstMonth: 'half', cutoffDay: 5 });
+  assert.equal(app.enroll('استقبال', { studentId: s.id, groupId: monthly }).firstFee, 15000);
+  app.unenroll('صاحب', { studentId: s.id, groupId: monthly });
+  app.saveSettings('صاحب', { firstMonth: 'full' });
+  assert.equal(app.enroll('استقبال', { studentId: s.id, groupId: monthly }).firstFee, 15000);
+  assert.equal(app.balance(s.id, monthly), 30000);
+  app.saveSettings('صاحب', { firstMonth: 'free' });
+  app.enroll('استقبال', { studentId: s.id, groupId: single });
+  assert.equal(app.balance(s.id, single), 0);
+});
+
+test('cashier permissions, debt blocking and messages follow the settings', () => {
+  const { app, store, monthly, s } = center();
+  app.enroll('استقبال', { studentId: s.id, groupId: monthly });
+  assert.throws(() => app.saveSettings('استقبال', { cashierCanStop: true }), /صاحب المكان/);
+  assert.throws(() => app.saveSettings('صاحب', { cutoffDay: 40 }), /اليوم/);
+  app.saveSettings('صاحب', { centerName: 'النور', debtBlocksEntry: true, cashierCanStop: true, dueMessage: '{center} {amount}' });
+  assert.throws(() => app.attend('استقبال', { groupId: monthly, code: s.code }), /محتاج صاحب/);
+  assert.ok(app.attend('صاحب', { groupId: monthly, code: s.code }));
+  assert.ok(app.roster('استقبال', { groupId: monthly })[0].dueLink!.endsWith(encodeURIComponent('النور 300')));
+  app.unenroll('استقبال', { studentId: s.id, groupId: monthly });
+  assert.equal(new Center(store).settings.centerName, 'النور');
+});

@@ -25,6 +25,9 @@
   li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); }
   nav { display:flex; flex-wrap:wrap; gap:8px; }
   nav button[aria-current="page"] { border-color:var(--brand); color:var(--brand); }
+  textarea { font:inherit; width:100%; padding:8px; border:1px solid var(--line); border-radius:8px; }
+  .check { display:flex; align-items:center; gap:8px; min-height:44px; }
+  .check input { width:22px; min-height:22px; }
   select { font:inherit; min-height:44px; width:100%; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; }
   .due { color:var(--brand); }
   .qr { display:inline-block; width:170px; text-align:center; margin:8px; padding:8px; border:1px dashed var(--muted); break-inside:avoid; }

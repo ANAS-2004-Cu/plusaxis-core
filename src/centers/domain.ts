@@ -3,11 +3,23 @@ import { randomUUID, randomInt } from 'node:crypto';
 import qrcode from 'qrcode-generator';
 import type { Event, EventStore } from '../core/events.ts';
 import { Business, money, text } from '../core/business.ts';
+import type { Role } from '../core/auth.ts';
+import { DEFAULTS, checkSettings, fill, firstMonthFee, lastMonthFee, type Settings } from './settings.ts';
 
 export type Billing = 'monthly' | 'session';
 export type Group = { id: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number };
 export type Student = { id: string; code: string; name: string; phone: string; guardianPhone: string };
-export type Enrollment = { studentId: string; groupId: string; fee: number; from: string; to?: string };
+export type Enrollment = {
+  studentId: string;
+  groupId: string;
+  fee: number;
+  from: string;
+  fromDay: number;
+  to?: string;
+  /** Fixed when recorded, so changing the settings never rewrites what was already due. */
+  firstFee: number;
+  lastFee?: number;
+};
 export type Attendance = { studentId: string; groupId: string; day: string; fee: number };
 export type Payment = { id: string; studentId: string; groupId: string; amount: number; at: number; voided?: boolean };
 
@@ -40,7 +52,8 @@ export class Center extends Business {
   enrollments: Enrollment[] = [];
   attendance: Attendance[] = [];
   payments = new Map<string, Payment>();
-  commands = ['addUser', 'openShift', 'closeShift', 'saveGroup', 'addStudent', 'enroll', 'unenroll', 'attend', 'pay', 'voidPayment'] as const;
+  settings: Settings = DEFAULTS;
+  commands = ['addUser', 'openShift', 'closeShift', 'saveGroup', 'addStudent', 'enroll', 'unenroll', 'attend', 'pay', 'voidPayment', 'editStudent', 'saveSettings'] as const;
   queries = ['roster', 'findStudents', 'report', 'cards'] as const;
 
   constructor(store: EventStore) {
@@ -51,6 +64,12 @@ export class Center extends Business {
   protected applyOwn(e: Event) {
     const p = e.payload as any;
     switch (e.type) {
+      case 'settings.saved':
+        this.settings = { ...DEFAULTS, ...p };
+        break;
+      case 'student.edited':
+        Object.assign(this.students.get(p.id)!, p);
+        break;
       case 'group.saved':
         this.groups.set(p.id, p);
         break;
@@ -58,10 +77,10 @@ export class Center extends Business {
         this.students.set(p.id, p);
         break;
       case 'student.enrolled':
-        this.enrollments.push({ studentId: p.studentId, groupId: p.groupId, fee: p.fee, from: monthOf(e.at) });
+        this.enrollments.push({ studentId: p.studentId, groupId: p.groupId, fee: p.fee, firstFee: p.firstFee ?? p.fee, from: monthOf(e.at), fromDay: Number(dayOf(e.at).slice(8)) });
         break;
       case 'student.unenrolled':
-        this.activeEnrollment(p.studentId, p.groupId)!.to = monthOf(e.at);
+        Object.assign(this.activeEnrollment(p.studentId, p.groupId)!, { to: monthOf(e.at), lastFee: p.lastFee });
         break;
       case 'student.attended':
         this.attendance.push({ studentId: p.studentId, groupId: p.groupId, day: p.day, fee: p.fee });
@@ -77,6 +96,29 @@ export class Center extends Business {
         break;
       }
     }
+  }
+
+  /** The owner can always; a cashier only if the owner switched it on. */
+  private permit(actor: string, setting: 'cashierCanDiscount' | 'cashierCanStop' | 'cashierCanVoid' | 'cashierCanEditStudents') {
+    this.need(actor, this.settings[setting] ? undefined : 'owner');
+  }
+
+  protected seesCash(role: Role) {
+    return role === 'owner' || this.settings.cashierSeesCash;
+  }
+
+  saveSettings(actor: string, args: Record<string, unknown>) {
+    this.need(actor, 'owner');
+    this.emit('settings.saved', checkSettings(args, this.settings), actor);
+  }
+
+  editStudent(actor: string, args: { id: string; name: string; phone?: string; guardianPhone: string; code: string }) {
+    this.permit(actor, 'cashierCanEditStudents');
+    const student = this.student(args.id);
+    const code = latinDigits(String(args.code ?? ''));
+    if (!/^\d{4,20}$/.test(code)) throw new Error('كود الكارت أرقام فقط (4 على الأقل)');
+    if ([...this.students.values()].some((s) => s.code === code && s.id !== student.id)) throw new Error('الكود ده مع طالب تاني');
+    this.emit('student.edited', { id: student.id, code, name: text(args.name, 'اسم الطالب'), phone: egyptPhone(args.phone, 'موبايل الطالب', false), guardianPhone: egyptPhone(args.guardianPhone, 'موبايل ولي الأمر', true) }, actor);
   }
 
   private activeEnrollment(studentId: string, groupId: string) {
@@ -124,16 +166,42 @@ export class Center extends Business {
     if (this.activeEnrollment(args.studentId, group.id)) throw new Error('الطالب مسجل في المجموعة بالفعل');
     let fee = group.fee;
     if (args.fee !== undefined && args.fee !== group.fee) {
-      this.need(actor, 'owner');
+      this.permit(actor, 'cashierCanDiscount');
       fee = money(args.fee, 'السعر');
     }
-    this.emit('student.enrolled', { studentId: args.studentId, groupId: group.id, fee }, actor);
+    let firstFee = group.billing === 'monthly' ? firstMonthFee(this.settings, fee, dayOf(this.store.now())) : 0;
+    // Coming back in the same month must not charge that month twice.
+    const month = monthOf(this.store.now());
+    const already = this.enrollments
+      .filter((e) => e.studentId === args.studentId && e.groupId === group.id && e.to === month)
+      .reduce((sum, e) => sum + this.monthCharge(e, month), 0);
+    firstFee = Math.max(0, firstFee - already);
+    this.emit('student.enrolled', { studentId: args.studentId, groupId: group.id, fee, firstFee }, actor);
+    return { firstFee, monthly: group.billing === 'monthly' };
   }
 
   unenroll(actor: string, args: { studentId: string; groupId: string }) {
-    this.need(actor, 'owner');
-    if (!this.activeEnrollment(args.studentId, args.groupId)) throw new Error('الطالب مش مسجل في المجموعة');
-    this.emit('student.unenrolled', { studentId: args.studentId, groupId: args.groupId }, actor);
+    this.permit(actor, 'cashierCanStop');
+    const enrollment = this.activeEnrollment(args.studentId, args.groupId);
+    if (!enrollment) throw new Error('الطالب مش مسجل في المجموعة');
+    const day = dayOf(this.store.now());
+    const month = day.slice(0, 7);
+    const joinedDay = enrollment.from === month ? enrollment.fromDay : 1;
+    const lastFee = lastMonthFee(this.settings, enrollment.fee, this.monthCharge(enrollment, month), joinedDay, day);
+    this.emit('student.unenrolled', { studentId: args.studentId, groupId: args.groupId, lastFee }, actor);
+  }
+
+  private monthCharge(e: Enrollment, month: string): number {
+    if (month === e.to && e.lastFee !== undefined) return e.lastFee;
+    return month === e.from ? e.firstFee : e.fee;
+  }
+
+  private monthlyTotal(e: Enrollment, now: string): number {
+    const until = e.to ?? now;
+    const count = monthsBetween(e.from, until);
+    if (count === 0) return 0;
+    if (count === 1) return this.monthCharge(e, e.from);
+    return this.monthCharge(e, e.from) + e.fee * (count - 2) + this.monthCharge(e, until);
   }
 
   /** What the student still owes for a group; negative means paid in advance. */
@@ -143,7 +211,7 @@ export class Center extends Business {
     const mine = <T extends { studentId: string; groupId: string }>(x: T) => x.studentId === studentId && x.groupId === groupId;
     const charged =
       group.billing === 'monthly'
-        ? this.enrollments.filter(mine).reduce((sum, e) => sum + e.fee * monthsBetween(e.from, e.to ?? month), 0)
+        ? this.enrollments.filter(mine).reduce((sum, e) => sum + this.monthlyTotal(e, month), 0)
         : this.attendance.filter(mine).reduce((sum, a) => sum + a.fee, 0);
     const paid = [...this.payments.values()].filter((p) => mine(p) && !p.voided).reduce((sum, p) => sum + p.amount, 0);
     return charged - paid;
@@ -160,6 +228,11 @@ export class Center extends Business {
     const day = dayOf(this.store.now());
     if (this.attendance.some((a) => a.studentId === student.id && a.groupId === group.id && a.day === day)) {
       throw new Error(`${student.name} متسجل حضوره النهارده`);
+    }
+    const owed = this.balance(student.id, group.id);
+    // The owner can still let the student in.
+    if (this.settings.debtBlocksEntry && owed > this.settings.debtLimit && this.users.get(actor)!.role !== 'owner') {
+      throw new Error(`${student.name} عليه ${owed / 100} جنيه. الدخول محتاج صاحب السنتر.`);
     }
     this.emit('student.attended', { studentId: student.id, groupId: group.id, day, fee: group.billing === 'session' ? enrollment.fee : 0 }, actor);
     return { name: student.name, due: this.balance(student.id, group.id) };
@@ -179,7 +252,7 @@ export class Center extends Business {
   }
 
   voidPayment(actor: string, args: { paymentId: string; reason: string }) {
-    this.need(actor, 'owner');
+    this.permit(actor, 'cashierCanVoid');
     const shift = this.activeShift();
     const payment = this.payments.get(args.paymentId);
     if (!payment) throw new Error('الإيصال مش موجود');
@@ -199,8 +272,9 @@ export class Center extends Business {
         const s = this.student(e.studentId);
         const came = present.has(s.id);
         const due = this.balance(s.id, group.id);
-        const absence = `نحيط سيادتكم علمًا بغياب ${s.name} عن حصة ${group.name} يوم ${day}.`;
-        const reminder = `نذكّر سيادتكم بمبلغ ${due / 100} جنيه متأخر على ${s.name} في ${group.name}.`;
+        const values = { center: this.settings.centerName, student: s.name, group: group.name, date: day, amount: String(due / 100) };
+        const absence = fill(this.settings.absenceMessage, values);
+        const reminder = fill(this.settings.dueMessage, values);
         return {
           studentId: s.id, name: s.name, present: came, due,
           absenceLink: came ? null : whatsappLink(s.guardianPhone, absence),
@@ -261,9 +335,10 @@ export class Center extends Business {
     return {
       ...this.baseView(actor),
       groups: [...this.groups.values()],
+      settings: this.settings,
       studentCount: this.students.size,
       // Changes whenever anything is recorded, so open lists on other devices reload.
-      version: this.attendance.length + this.payments.size + this.enrollments.length + this.students.size,
+      version: this.store.all().length,
     };
   }
 }
