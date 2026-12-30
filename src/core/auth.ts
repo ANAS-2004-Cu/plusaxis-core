@@ -16,7 +16,7 @@ const MAX_TRIES = 5;
 const LOCK_MS = 60_000;
 
 export class Sessions {
-  private tokens = new Map<string, string>();
+  private tokens = new Map<string, { name: string; seen: number }>();
   private fails = new Map<string, { count: number; until: number }>();
 
   login(user: User | undefined, name: string, pin: string, now = Date.now()): string {
@@ -30,11 +30,23 @@ export class Sessions {
     }
     this.fails.delete(name);
     const token = randomBytes(24).toString('hex');
-    this.tokens.set(token, user.name);
+    this.tokens.set(token, { name: user.name, seen: now });
     return token;
   }
 
-  who(token: string | undefined): string | undefined {
-    return token ? this.tokens.get(token) : undefined;
+  /** A login stays valid while the device is in use and expires after 12 idle hours. */
+  who(token: string | undefined, now = Date.now()): string | undefined {
+    const session = token ? this.tokens.get(token) : undefined;
+    if (!session) return undefined;
+    if (now - session.seen > 12 * 3_600_000) {
+      this.tokens.delete(token!);
+      return undefined;
+    }
+    session.seen = now;
+    return session.name;
+  }
+
+  logout(token: string | undefined) {
+    if (token) this.tokens.delete(token);
   }
 }

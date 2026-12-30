@@ -1,40 +1,64 @@
-// The main computer of a shop: serves the screen to every device on the local network.
+// The main computer of a business. The same server can run on a local machine or online behind HTTPS.
 import { createServer, type IncomingMessage } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { Sessions } from './auth.ts';
+import { backup } from './backup.ts';
 import { readJson, sendJson } from './http.ts';
 import type { Business } from './business.ts';
 
-const isLocal = (req: IncomingMessage) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+// A request that came through a proxy is not from this machine, even if the proxy is.
+const isLocal = (req: IncomingMessage) =>
+  ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') && !req.headers['x-forwarded-for'];
 
-export function serve(app: Business, pageUrl: URL) {
+export function serve(app: Business & { publicData?: () => unknown }, uiUrl: URL, opts: { setupCode?: string } = {}) {
   const sessions = new Sessions();
+  const web = (name: string) => readFileSync(new URL(`./web/${name}`, import.meta.url));
+  const shell: [string, Buffer] = ['text/html', web('shell.html')];
   const files: Record<string, [string, Buffer]> = {
-    '/': ['text/html', readFileSync(pageUrl)],
-    '/app.js': ['text/javascript', readFileSync(new URL('./web/app.js', import.meta.url))],
-    '/app.css': ['text/css', readFileSync(new URL('./web/app.css', import.meta.url))],
+    '/': shell,
+    '/app.js': ['text/javascript', web('app.js')],
+    '/app.css': ['text/css', web('app.css')],
+    '/product.js': ['text/javascript', readFileSync(uiUrl)],
   };
+  if (app.publicData) {
+    files['/menu'] = ['text/html', web('menu.html')];
+    files['/menu.js'] = ['text/javascript', web('menu.js')];
+  }
   const allowed = (list: readonly string[], name: unknown): name is string => typeof name === 'string' && list.includes(name);
 
   return createServer(async (req, res) => {
     try {
       const path = new URL(req.url ?? '/', 'http://hub').pathname;
       if (req.method === 'GET' && files[path]) {
-        res.writeHead(200, { 'content-type': `${files[path][0]}; charset=utf-8` });
+        res.writeHead(200, { 'content-type': `${files[path][0]}; charset=utf-8`, 'x-content-type-options': 'nosniff' });
         return res.end(files[path][1]);
       }
-      const actor = sessions.who(req.headers.authorization?.replace('Bearer ', ''));
-      if (req.method === 'GET' && path === '/api/setup') return sendJson(res, 200, { needed: app.users.size === 0 });
+      const token = req.headers.authorization?.replace('Bearer ', '');
+      const actor = sessions.who(token);
+      // A removed user loses access at once.
+      const known = actor && app.users.has(actor) ? actor : undefined;
+      if (req.method === 'GET' && path === '/api/setup') return sendJson(res, 200, { needed: app.users.size === 0, code: !!opts.setupCode });
+      if (req.method === 'GET' && path === '/api/public' && app.publicData) return sendJson(res, 200, app.publicData());
       if (req.method === 'GET' && path === '/api/state') {
-        return actor ? sendJson(res, 200, app.view(actor)) : sendJson(res, 401, { error: 'سجل دخول' });
+        return known ? sendJson(res, 200, app.view(known)) : sendJson(res, 401, { error: 'سجل دخول' });
+      }
+      if (req.method === 'GET' && path === '/api/backup') {
+        if (!known || app.users.get(known)!.role !== 'owner') return sendJson(res, 401, { error: 'لصاحب المكان بس' });
+        const file = backup(app.store, `${tmpdir()}/plusaxis-download-${process.pid}`, 'backup', 1);
+        const data = readFileSync(file);
+        rmSync(file);
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="plusaxis-backup.db"' });
+        return res.end(data);
       }
       // Requiring JSON blocks other websites from posting to the hub through the user's browser.
       if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) {
         return sendJson(res, 404, { error: 'not found' });
       }
-      const body = await readJson(req, 10_000);
+      const body = await readJson(req, known ? 600_000 : 10_000);
       if (path === '/api/setup') {
-        if (app.users.size > 0 || !isLocal(req)) throw new Error('الإعداد الأول بيتم من الجهاز الرئيسي ومرة واحدة');
+        const trusted = opts.setupCode ? body.code === opts.setupCode : isLocal(req);
+        if (app.users.size > 0 || !trusted) throw new Error('الإعداد الأول بيتم من الجهاز الرئيسي ومرة واحدة');
         app.addUser(null, body);
         return sendJson(res, 200, { ok: true });
       }
@@ -42,10 +66,14 @@ export function serve(app: Business, pageUrl: URL) {
         const name = String(body.name ?? '').trim();
         return sendJson(res, 200, { token: sessions.login(app.users.get(name), name, String(body.pin ?? '')) });
       }
+      if (path === '/api/logout') {
+        sessions.logout(token);
+        return sendJson(res, 200, {});
+      }
       if (path === '/api/cmd' || path === '/api/query') {
-        if (!actor) return sendJson(res, 401, { error: 'سجل دخول' });
+        if (!known) return sendJson(res, 401, { error: 'سجل دخول' });
         if (!allowed(path === '/api/cmd' ? app.commands : app.queries, body.name)) throw new Error('أمر غير معروف');
-        const result = (app as any)[body.name](actor, body.args ?? {});
+        const result = (app as any)[body.name](known, body.args ?? {});
         return sendJson(res, 200, { result: result ?? null });
       }
       sendJson(res, 404, { error: 'not found' });

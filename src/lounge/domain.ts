@@ -1,8 +1,11 @@
 // Time-based shops (PlayStation, billiards, net cafe). All money is in piasters (integers).
 import { randomUUID } from 'node:crypto';
 import type { Event, EventStore } from '../core/events.ts';
-import { Business, money, text } from '../core/business.ts';
+import { Business, mergeSettings, money, text } from '../core/business.ts';
 export { expectedCash } from '../core/business.ts';
+
+export type LoungeSettings = { shopName: string; minimumMinutes: number; roundTo: number };
+const DEFAULTS: LoungeSettings = { shopName: 'المحل', minimumMinutes: 0, roundTo: 0 };
 
 export type Order = { name: string; price: number; qty: number };
 export type Play = {
@@ -11,6 +14,7 @@ export type Play = {
   ratePerHour: number;
   startedAt: number;
   orders: Order[];
+  carried?: number;
   endedAt?: number;
   total?: number;
   voided?: { by: string; reason: string };
@@ -28,8 +32,9 @@ export const ordersCost = (orders: Order[]) => orders.reduce((sum, o) => sum + o
 
 export class Lounge extends Business {
   stations = new Map<string, Station>();
+  settings: LoungeSettings = DEFAULTS;
   plays = new Map<string, Play>();
-  commands = ['addUser', 'saveStation', 'openShift', 'start', 'order', 'end', 'voidPlay', 'closeShift'] as const;
+  commands = [...this.coreCommands, 'saveStation', 'start', 'order', 'end', 'voidPlay', 'move', 'saveSettings'] as const;
   queries = [] as const;
 
   constructor(store: EventStore) {
@@ -40,6 +45,15 @@ export class Lounge extends Business {
   protected applyOwn(e: Event) {
     const p = e.payload;
     switch (e.type) {
+      case 'settings.saved':
+        this.settings = { ...DEFAULTS, ...(p as LoungeSettings) };
+        break;
+      case 'play.moved': {
+        // Time already played stays at the old price.
+        const play = this.plays.get(p.playId)!;
+        Object.assign(play, { stationId: p.stationId, ratePerHour: p.ratePerHour, startedAt: e.at, carried: (play.carried ?? 0) + p.carried });
+        break;
+      }
       case 'station.saved':
         this.stations.set(p.id, { id: p.id, name: p.name, ratePerHour: p.ratePerHour });
         break;
@@ -67,6 +81,7 @@ export class Lounge extends Business {
   view(actor: string) {
     return {
       ...this.baseView(actor),
+      settings: this.settings,
       stations: [...this.stations.values()].map((st) => ({ ...st, play: this.playOn(st.id) ?? null })),
       recent: [...this.plays.values()]
         .filter((p) => p.total !== undefined)
@@ -119,9 +134,29 @@ export class Lounge extends Business {
     const shift = this.activeShift();
     const play = this.running(args.playId);
     const endedAt = Math.max(this.store.now(), play.startedAt);
-    const total = timeCost(play.ratePerHour, play.startedAt, endedAt) + ordersCost(play.orders);
+    const { minimumMinutes, roundTo } = this.settings;
+    const billedEnd = play.carried ? endedAt : Math.max(endedAt, play.startedAt + minimumMinutes * 60_000);
+    let time = (play.carried ?? 0) + timeCost(play.ratePerHour, play.startedAt, billedEnd);
+    if (roundTo) time = Math.ceil(time / roundTo) * roundTo;
+    const total = time + ordersCost(play.orders);
     this.emit('play.ended', { playId: play.id, shiftId: shift.id, total }, actor);
     return total;
+  }
+
+  /** Moves a running customer to another device. */
+  move(actor: string, args: { playId: string; stationId: string }) {
+    this.need(actor);
+    const play = this.running(args.playId);
+    const station = this.stations.get(args.stationId);
+    if (!station) throw new Error('الجهاز مش موجود');
+    if (this.playOn(station.id)) throw new Error('الجهاز شغال بالفعل');
+    const carried = timeCost(play.ratePerHour, play.startedAt, Math.max(this.store.now(), play.startedAt));
+    this.emit('play.moved', { playId: play.id, stationId: station.id, ratePerHour: station.ratePerHour, carried }, actor);
+  }
+
+  saveSettings(actor: string, args: Record<string, unknown>) {
+    this.need(actor, 'owner');
+    this.emit('settings.saved', mergeSettings(args, this.settings, DEFAULTS), actor);
   }
 
   voidPlay(actor: string, args: { playId: string; reason: string }) {

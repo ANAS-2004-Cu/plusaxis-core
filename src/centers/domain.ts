@@ -7,7 +7,13 @@ import type { Role } from '../core/auth.ts';
 import { DEFAULTS, checkSettings, fill, firstMonthFee, lastMonthFee, type Settings } from './settings.ts';
 
 export type Billing = 'monthly' | 'session';
-export type Group = { id: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number };
+export type Group = {
+  id: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number;
+  /** 0 is Sunday. */
+  days: number[];
+  time: string;
+  room: string;
+};
 export type Student = { id: string; code: string; name: string; phone: string; guardianPhone: string };
 export type Enrollment = {
   studentId: string;
@@ -53,7 +59,7 @@ export class Center extends Business {
   attendance: Attendance[] = [];
   payments = new Map<string, Payment>();
   settings: Settings = DEFAULTS;
-  commands = ['addUser', 'openShift', 'closeShift', 'saveGroup', 'addStudent', 'enroll', 'unenroll', 'attend', 'pay', 'voidPayment', 'editStudent', 'saveSettings'] as const;
+  commands = [...this.coreCommands, 'importStudents', 'saveGroup', 'addStudent', 'enroll', 'unenroll', 'attend', 'pay', 'voidPayment', 'editStudent', 'saveSettings'] as const;
   queries = ['roster', 'findStudents', 'report', 'cards'] as const;
 
   constructor(store: EventStore) {
@@ -71,7 +77,7 @@ export class Center extends Business {
         Object.assign(this.students.get(p.id)!, p);
         break;
       case 'group.saved':
-        this.groups.set(p.id, p);
+        this.groups.set(p.id, { days: [], time: '', room: '', ...p });
         break;
       case 'student.added':
         this.students.set(p.id, p);
@@ -135,14 +141,22 @@ export class Center extends Business {
     return student;
   }
 
-  saveGroup(actor: string, args: { id?: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number }) {
+  saveGroup(actor: string, args: { id?: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number; days?: number[]; time?: string; room?: string }) {
     this.need(actor, 'owner');
     if (args.id) this.group(args.id);
     if (args.billing !== 'monthly' && args.billing !== 'session') throw new Error('نظام الدفع غير صحيح');
     const teacherPercent = money(args.teacherPercent, 'نسبة المدرس');
     if (teacherPercent > 100) throw new Error('نسبة المدرس من 0 إلى 100');
     const id = args.id ?? randomUUID();
-    this.emit('group.saved', { id, name: text(args.name, 'اسم المجموعة'), teacher: text(args.teacher, 'اسم المدرس'), billing: args.billing, fee: money(args.fee, 'السعر'), teacherPercent }, actor);
+    const days = [...new Set(args.days ?? [])].sort();
+    if (!days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw new Error('أيام غير صحيحة');
+    const time = String(args.time ?? '');
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('الميعاد غير صحيح');
+    const room = String(args.room ?? '').trim().slice(0, 40);
+    // Two groups cannot sit in the same room at the same day and time.
+    const clash = [...this.groups.values()].find((g) => g.id !== id && room && time && g.room === room && g.time === time && g.days.some((d) => days.includes(d)));
+    if (clash) throw new Error(`القاعة مشغولة في الميعاد ده بمجموعة ${clash.name}`);
+    this.emit('group.saved', { id, name: text(args.name, 'اسم المجموعة'), teacher: text(args.teacher, 'اسم المدرس'), billing: args.billing, fee: money(args.fee, 'السعر'), teacherPercent, days, time, room }, actor);
     return id;
   }
 
@@ -156,6 +170,28 @@ export class Center extends Business {
     const id = randomUUID();
     this.emit('student.added', { id, code, name: text(args.name, 'اسم الطالب'), phone: egyptPhone(args.phone, 'موبايل الطالب', false), guardianPhone: egyptPhone(args.guardianPhone, 'موبايل ولي الأمر', true) }, actor);
     return { id, code };
+  }
+
+  /** Rows copied from Excel: name, guardian phone, student phone, card code. Bad rows are reported, not guessed. */
+  importStudents(actor: string, args: { rows: string[][]; groupId?: string }) {
+    this.need(actor, 'owner');
+    if (!Array.isArray(args.rows) || args.rows.length > 2000) throw new Error('الصق لحد 2000 صف في المرة');
+    if (args.groupId) this.group(args.groupId);
+    let added = 0;
+    const errors: string[] = [];
+    args.rows.forEach((row, i) => {
+      const [name, guardianPhone, phone, code] = row.map((c) => String(c ?? '').trim());
+      try {
+        // Excel drops the leading zero of phone numbers.
+        const zero = (v = '') => (/^1\d{9}$/.test(latinDigits(v)) ? '0' + latinDigits(v) : v);
+        const student = this.addStudent(actor, { name, guardianPhone: zero(guardianPhone), phone: zero(phone), code });
+        if (args.groupId) this.enroll(actor, { studentId: student.id, groupId: args.groupId });
+        added += 1;
+      } catch (err) {
+        errors.push(`صف ${i + 1}: ${(err as Error).message}`);
+      }
+    });
+    return { added, errors };
   }
 
   /** The price is fixed per student at enrollment; only the owner can give a different one. */
@@ -334,7 +370,12 @@ export class Center extends Business {
   view(actor: string) {
     return {
       ...this.baseView(actor),
-      groups: [...this.groups.values()],
+      // Today's groups come first.
+      today: new Date(dayOf(this.store.now())).getUTCDay(),
+      groups: [...this.groups.values()].sort((a, b) => {
+        const today = new Date(dayOf(this.store.now())).getUTCDay();
+        return Number(b.days.includes(today)) - Number(a.days.includes(today)) || a.time.localeCompare(b.time);
+      }),
       settings: this.settings,
       studentCount: this.students.size,
       // Changes whenever anything is recorded, so open lists on other devices reload.

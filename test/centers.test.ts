@@ -117,3 +117,19 @@ test('cashier permissions, debt blocking and messages follow the settings', () =
   app.unenroll('استقبال', { studentId: s.id, groupId: monthly });
   assert.equal(new Center(store).settings.centerName, 'النور');
 });
+
+test('rows pasted from Excel are imported and bad ones reported', () => {
+  const { app, monthly } = center();
+  const result = app.importStudents('صاحب', { groupId: monthly, rows: [['منى', '1012345678'], ['', '01012345678'], ['علي', '123']] });
+  assert.equal(result.added, 1);
+  assert.equal(result.errors.length, 2);
+  assert.throws(() => app.importStudents('استقبال', { rows: [] }), /صاحب المكان/);
+});
+
+test('a room cannot be booked twice at the same time', () => {
+  const { app } = center();
+  const group = { teacher: 'م', billing: 'monthly' as const, fee: 100, teacherPercent: 0, time: '16:00', room: 'أ' };
+  app.saveGroup('صاحب', { ...group, name: 'أولى', days: [6, 1] });
+  assert.throws(() => app.saveGroup('صاحب', { ...group, name: 'تانية', days: [1] }), /القاعة مشغولة/);
+  app.saveGroup('صاحب', { ...group, name: 'تانية', days: [2] });
+});

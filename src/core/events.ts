@@ -44,8 +44,7 @@ export class EventStore {
         actor TEXT NOT NULL,
         type TEXT NOT NULL,
         payload TEXT NOT NULL,
-        synced INTEGER NOT NULL DEFAULT 0,
-        UNIQUE (site_id, device_id, seq)
+        synced INTEGER NOT NULL DEFAULT 0
       );
     `);
   }

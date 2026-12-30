@@ -32,4 +32,12 @@
   .due { color:var(--brand); }
   .qr { display:inline-block; width:170px; text-align:center; margin:8px; padding:8px; border:1px dashed var(--muted); break-inside:avoid; }
   .qr svg { width:110px; height:110px; }
-  @media print { header, nav, .noprint, #toast { display:none; } body { background:#fff; } }
+  table { border-collapse:collapse; width:100%; }
+  td, th { padding:6px; border-bottom:1px solid var(--line); text-align:start; }
+  .scroll { overflow-x:auto; }
+  #paper { display:none; }
+  @media print {
+    body > :not(#paper) { display:none; }
+    #paper { display:block; }
+    .receipt { width:72mm; font-size:12px; }
+  }

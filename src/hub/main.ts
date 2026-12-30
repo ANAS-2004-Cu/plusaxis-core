@@ -1,14 +1,26 @@
 import { EventStore } from '../core/events.ts';
 import { pushPending } from '../core/sync.ts';
+import { backup } from '../core/backup.ts';
 import { createHub, PRODUCTS } from './server.ts';
 
 const env = process.env;
-const product = (env.PRODUCT ?? 'lounge') as keyof typeof PRODUCTS;
+const product = (process.argv[2] ?? env.PRODUCT ?? 'lounge') as keyof typeof PRODUCTS;
 if (!Object.hasOwn(PRODUCTS, product)) throw new Error(`PRODUCT must be one of: ${Object.keys(PRODUCTS).join(', ')}`);
 const store = new EventStore(env.DB_PATH ?? `${product}.db`, { siteId: env.SITE_ID ?? 'site-1', deviceId: env.DEVICE_ID ?? 'hub' });
 const port = Number(env.PORT ?? 4100);
 
-createHub(store, product).listen(port, () => console.log(`PlusAxis ${product}: http://localhost:${port}`));
+createHub(store, product, { setupCode: env.SETUP_CODE }).listen(port, env.HOST, () => console.log(`PlusAxis ${product}: http://localhost:${port}`));
+
+// A copy at every start and every six hours.
+const copy = () => {
+  try {
+    backup(store, env.BACKUP_DIR ?? 'backups', product);
+  } catch (err) {
+    console.error('backup failed:', (err as Error).message);
+  }
+};
+copy();
+setInterval(copy, 6 * 3_600_000);
 
 if (env.CLOUD_URL && env.SITE_TOKEN) {
   const loop = async () => {

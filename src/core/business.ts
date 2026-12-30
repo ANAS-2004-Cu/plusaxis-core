@@ -20,6 +20,20 @@ export function money(value: unknown, label: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${label} غير صحيح`);
   return value as number;
 }
+/** Applies the changed keys over the current settings, keeping each value's type. */
+export function mergeSettings<T extends object>(input: Record<string, unknown>, current: T, defaults: T): T {
+  const next: any = { ...current };
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== typeof fallback) throw new Error('قيمة غير صحيحة في الإعدادات');
+    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0)) throw new Error('رقم غير صحيح في الإعدادات');
+    if (typeof value === 'string' && value.length > 300) throw new Error('النص طويل');
+    next[key] = typeof value === 'string' ? value.trim() : value;
+  }
+  return next;
+}
+
 export function text(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 80) throw new Error(`${label} مطلوب`);
   return value.trim();
@@ -29,6 +43,8 @@ export abstract class Business {
   users = new Map<string, User>();
   shifts: Shift[] = [];
   store: EventStore;
+
+  readonly coreCommands = ['addUser', 'changePin', 'removeUser', 'openShift', 'closeShift', 'expense'] as const;
 
   /** Names of the methods a logged-in device may call. */
   abstract commands: readonly string[];
@@ -48,6 +64,9 @@ export abstract class Business {
   private apply(e: Event) {
     const p = e.payload;
     if (e.type === 'user.added') this.users.set(p.name, p as User);
+    else if (e.type === 'user.changed') Object.assign(this.users.get(p.name)!, { salt: p.salt, pinHash: p.pinHash });
+    else if (e.type === 'user.removed') this.users.delete(p.name);
+    else if (e.type === 'cash.spent') this.shift(p.shiftId).refunds += p.amount;
     else if (e.type === 'shift.opened') {
       this.shifts.push({ id: p.shiftId, cashier: e.actor, openedAt: e.at, openingCash: p.openingCash, sales: 0, refunds: 0 });
     } else if (e.type === 'shift.closed') Object.assign(this.shift(p.shiftId), { closedAt: e.at, countedCash: p.countedCash });
@@ -92,6 +111,7 @@ export abstract class Business {
       now: this.store.now(),
       me: { name: user.name, role: user.role },
       pending: this.store.pendingCount(),
+      users: user.role === 'owner' ? [...this.users.values()].map((u) => ({ name: u.name, role: u.role })) : [],
       // The expected cash is hidden from cashiers so the drawer count stays honest.
       shift: shift ? { cashier: shift.cashier, expected: this.seesCash(user.role) ? expectedCash(shift) : null } : null,
     };
@@ -106,6 +126,31 @@ export abstract class Business {
     if (!/^\d{4,8}$/.test(args.pin)) throw new Error('الرقم السري من 4 إلى 8 أرقام');
     const role: Role = first ? 'owner' : args.role === 'owner' ? 'owner' : 'cashier';
     this.emit('user.added', { name, role, ...hashPin(args.pin) }, actor ?? name);
+  }
+
+  /** Anyone changes their own PIN; the owner can reset anyone's. */
+  changePin(actor: string, args: { name?: string; pin: string }) {
+    this.need(actor);
+    const name = args.name || actor;
+    if (name !== actor) this.need(actor, 'owner');
+    if (!this.users.has(name)) throw new Error('المستخدم مش موجود');
+    if (!/^\d{4,8}$/.test(args.pin)) throw new Error('الرقم السري من 4 إلى 8 أرقام');
+    this.emit('user.changed', { name, ...hashPin(args.pin) }, actor);
+  }
+
+  removeUser(actor: string, args: { name: string }) {
+    this.need(actor, 'owner');
+    if (args.name === actor) throw new Error('ما ينفعش تحذف نفسك');
+    if (!this.users.has(args.name)) throw new Error('المستخدم مش موجود');
+    this.emit('user.removed', { name: args.name }, actor);
+  }
+
+  /** Money taken out of the drawer for something other than a refund. */
+  expense(actor: string, args: { amount: number; reason: string }) {
+    this.need(actor);
+    const shift = this.activeShift();
+    const amount = money(args.amount, 'المبلغ');
+    this.emit('cash.spent', { shiftId: shift.id, amount, reason: text(args.reason, 'السبب') }, actor);
   }
 
   openShift(actor: string, args: { openingCash: number }) {
