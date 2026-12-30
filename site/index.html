@@ -14,9 +14,24 @@
 <nav aria-label="أقسام الصفحة"><a href="#products">البرامج</a><a href="#services">خدماتنا</a><a class="button" href="#contact">كلمنا</a></nav></header>
 <main id="main">
 <section class="opening">
-  <h1>برنامج لكل مكان،<br>على قد شغله</h1>
-  <p>سبع برامج لإدارة المكان من الموبايل والكمبيوتر، وبتكمل شغلها لو النت قطع.</p>
-  <a class="button" href="#products">اختار مجالك</a>
+  <div class="pitch">
+    <h1>برنامج على قد<br><span id="word">سنترك</span></h1>
+    <p>سبع برامج لإدارة المكان من الموبايل والكمبيوتر، وبتكمل شغلها لو النت قطع.</p>
+    <div class="actions"><a class="button" href="#contact">اطلب تجربة</a><a class="button ghost" href="#try">جرّبها دلوقتي</a></div>
+    <div class="chips" role="group" aria-label="اختار مجالك"><button type="button" data-key="centers" data-word="سنترك">السناتر والأكاديميات</button><button type="button" data-key="clinic" data-word="عيادتك">العيادات</button><button type="button" data-key="restaurant" data-word="مطعمك">المطاعم والكافيهات</button><button type="button" data-key="pharmacy" data-word="صيدليتك">الصيدليات</button><button type="button" data-key="inventory" data-word="مخزنك">المخازن والمحلات</button><button type="button" data-key="lounge" data-word="صالتك">صالات البلايستيشن والبلياردو</button><button type="button" data-key="contracting" data-word="مكتبك">المقاولات والمكاتب الهندسية</button></div>
+  </div>
+  <div class="stage" aria-hidden="true"><img class="back one" src="img/clinic.jpg" alt=""><img class="back two" src="img/restaurant.jpg" alt=""><img class="front" id="front" src="img/centers.jpg" alt=""></div>
+</section>
+<div class="band" aria-hidden="true"><div><span>السناتر والأكاديميات</span><span>العيادات</span><span>المطاعم والكافيهات</span><span>الصيدليات</span><span>المخازن والمحلات</span><span>صالات البلايستيشن والبلياردو</span><span>المقاولات والمكاتب الهندسية</span><span>السناتر والأكاديميات</span><span>العيادات</span><span>المطاعم والكافيهات</span><span>الصيدليات</span><span>المخازن والمحلات</span><span>صالات البلايستيشن والبلياردو</span><span>المقاولات والمكاتب الهندسية</span></div></div>
+<section class="try" id="try" aria-labelledby="h-try">
+  <div><h2 id="h-try">جرّب برنامج صالة البلايستيشن</h2><p>دوس ابدأ، ضيف طلبات، وبعدين حصّل. هنا كل ثانية بدقيقة عشان تشوف الحساب بيتحرك.</p></div>
+  <div class="machine" id="machine">
+    <div class="row"><strong>بلايستيشن 1</strong><span>40 ج / ساعة</span></div>
+    <output id="clock">00:00</output>
+    <p class="total"><span id="total">0</span> ج</p>
+    <p id="said" role="status">الجهاز فاضي</p>
+    <div class="actions"><button class="button" id="go" type="button">ابدأ</button><button class="button ghost" id="tea" type="button" disabled>+ شاي 15 ج</button></div>
+  </div>
 </section>
 <section class="index" id="products" aria-labelledby="h-index"><h2 id="h-index">مكانك إيه؟</h2><ul><li><a href="#centers">السناتر والأكاديميات</a></li><li><a href="#clinic">العيادات</a></li><li><a href="#restaurant">المطاعم والكافيهات</a></li><li><a href="#pharmacy">الصيدليات</a></li><li><a href="#inventory">المخازن والمحلات</a></li><li><a href="#lounge">صالات البلايستيشن والبلياردو</a></li><li><a href="#contracting">المقاولات والمكاتب الهندسية</a></li></ul></section>
 <section class="product" id="centers" aria-labelledby="h-centers">

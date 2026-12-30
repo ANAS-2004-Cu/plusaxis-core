@@ -61,3 +61,68 @@ footer{background:var(--ink);color:#fff;display:flex;flex-wrap:wrap;justify-cont
 footer img{width:126px}
 @media(max-width:420px){nav a[href="#services"]{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* Opening: copy beside a fan of real screens. */
+.opening{position:relative;overflow:hidden;display:grid;gap:40px;align-items:center;justify-content:stretch;min-height:0;padding-block:clamp(40px,7vw,88px);background:radial-gradient(90% 70% at 15% 40%,#4a1519 0,transparent 65%),var(--dark)}
+.opening::before,.opening::after{content:"";position:absolute;background:var(--red);opacity:.14;clip-path:polygon(50% 0,100% 100%,74% 100%,50% 50%,26% 100%,0 100%);pointer-events:none}
+.opening::before{width:520px;height:520px;left:-140px;bottom:-200px}
+.opening::after{width:220px;height:220px;right:-60px;top:-50px}
+.pitch{position:relative;z-index:1;display:flex;flex-direction:column;align-items:flex-start;gap:20px;min-width:0}
+h1 #word{color:#ff5a60;display:inline-block}
+h1 #word.in{animation:word .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes word{from{opacity:0;transform:translateY(.45em)}}
+.actions{display:flex;flex-wrap:wrap;gap:12px}
+.button{transition:transform .2s cubic-bezier(.2,1.6,.4,1),background-color .2s}
+.button:hover{transform:translateY(-2px)}.button:active{transform:scale(.96)}
+.button.ghost{background:transparent;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
+.button.ghost:hover{background:#ffffff1a}
+.button:disabled{opacity:.4;cursor:default;transform:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{font:inherit;font-size:.9rem;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid #ffffff33;background:#ffffff0d;color:#fff;cursor:pointer}
+.chips button[aria-pressed=true]{background:#fff;color:var(--ink);border-color:#fff}
+.stage{position:relative;height:min(520px,118vw);min-width:0}
+.stage img{position:absolute;left:50%;top:0;width:min(240px,56vw);height:auto;border:7px solid #000;border-radius:30px;background:#000;box-shadow:0 30px 60px #0008}
+.stage .front{z-index:1;transform:translateX(-50%);animation:float 6s ease-in-out infinite}
+.stage .back{opacity:.55;top:48px}
+.stage .one{transform:translateX(-95%) rotate(-10deg)}
+.stage .two{transform:translateX(-5%) rotate(10deg)}
+.stage .front.in{animation:swap .5s cubic-bezier(.2,1.3,.4,1),float 6s .5s ease-in-out infinite}
+@keyframes float{50%{translate:0 -14px}}
+@keyframes swap{from{opacity:0;scale:.9}}
+@media(min-width:900px){.opening{grid-template-columns:1.15fr 1fr}.stage{height:540px}.stage img{width:250px}}
+
+.band{background:var(--red);color:#fff;overflow:hidden;white-space:nowrap;direction:ltr;padding:14px 0;font:700 1.05rem Alexandria,Plex,sans-serif}
+.band div{display:inline-flex;animation:slide 30s linear infinite}
+.band span{padding-inline:28px;direction:rtl}
+@keyframes slide{to{transform:translateX(-50%)}}
+
+.try{display:grid;gap:32px;align-items:center;background:#fff1f1}
+@media(min-width:820px){.try{grid-template-columns:1fr 1fr;gap:80px}}
+.try p{max-width:40ch;margin-top:10px}
+.machine{background:var(--dark);color:#fff;border-radius:24px;padding:28px;box-shadow:0 24px 50px #11131633;transition:box-shadow .3s}
+.machine.on{box-shadow:0 0 0 4px var(--red),0 24px 60px #e61e2555}
+.machine .row{display:flex;justify-content:space-between;gap:12px}
+#clock{display:block;font:700 clamp(3.5rem,16vw,5.5rem)/1.2 Alexandria,Plex,sans-serif;font-variant-numeric:tabular-nums;direction:ltr;text-align:center;margin-top:12px}
+.machine .total{text-align:center;font-size:1.6rem;font-weight:600;color:#ff8b8f;margin:0 auto}
+.machine #said{text-align:center;color:#d5d8de;margin:4px auto 20px}
+.machine .actions{justify-content:center}
+
+/* Each field gets its own colour. */
+#centers{--accent:#1f4fd1;--wash:#e9efff}#clinic{--accent:#08745f;--wash:#e3f7f1}#restaurant{--accent:#a64b00;--wash:#fff0e0}
+#pharmacy{--accent:#1a7324;--wash:#e8f7e6}#inventory{--accent:#6a37c4;--wash:#f1ebff}#lounge{--accent:#c4151b;--wash:#ffe9ea}#contracting{--accent:#6f5a00;--wash:#fdf5d3}
+.product,.product:nth-of-type(odd){background:var(--wash)}
+.product .who{color:var(--accent)}
+.product .button{background:var(--accent)}.product .button:hover{background:var(--ink)}
+.product li::marker{color:var(--accent)}
+.product figure img{box-shadow:18px 22px 0 var(--accent);transform:rotate(-2.5deg);transition:transform .35s cubic-bezier(.2,1.5,.4,1)}
+.product.flip figure img{transform:rotate(2.5deg);box-shadow:-18px 22px 0 var(--accent)}
+.product figure:hover img{transform:none}
+.product{overflow:hidden}
+.index a{transition:padding .2s,color .2s}.index a:hover{padding-inline-start:12px}
+.services li{transition:background-color .2s,padding .2s}.services li:hover{background:#fff1f1;padding-inline:14px}
+/* Added by the script, so nothing is hidden when it does not run. */
+.wait{opacity:0;translate:0 36px}
+.seen{transition:opacity .6s,translate .6s cubic-bezier(.2,1.2,.4,1)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.product figcaption{margin-top:36px}
+@media(max-width:899px){.chips{flex-wrap:nowrap;overflow-x:auto;align-self:stretch;scrollbar-width:none;padding-block:2px}.chips button{flex:0 0 auto}}
