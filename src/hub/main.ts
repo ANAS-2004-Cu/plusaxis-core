@@ -1,12 +1,14 @@
 import { EventStore } from '../core/events.ts';
 import { pushPending } from '../core/sync.ts';
-import { createHub } from './server.ts';
+import { createHub, PRODUCTS } from './server.ts';
 
 const env = process.env;
-const store = new EventStore(env.DB_PATH ?? 'hub.db', { siteId: env.SITE_ID ?? 'site-1', deviceId: env.DEVICE_ID ?? 'hub' });
+const product = (env.PRODUCT ?? 'lounge') as keyof typeof PRODUCTS;
+if (!Object.hasOwn(PRODUCTS, product)) throw new Error(`PRODUCT must be one of: ${Object.keys(PRODUCTS).join(', ')}`);
+const store = new EventStore(env.DB_PATH ?? `${product}.db`, { siteId: env.SITE_ID ?? 'site-1', deviceId: env.DEVICE_ID ?? 'hub' });
 const port = Number(env.PORT ?? 4100);
 
-createHub(store).listen(port, () => console.log(`PlusAxis hub: http://localhost:${port}`));
+createHub(store, product).listen(port, () => console.log(`PlusAxis ${product}: http://localhost:${port}`));
 
 if (env.CLOUD_URL && env.SITE_TOKEN) {
   const loop = async () => {

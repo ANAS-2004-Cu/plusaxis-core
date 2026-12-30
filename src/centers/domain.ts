@@ -1,0 +1,269 @@
+// Tutoring centers and academies: groups, students, attendance and fees. Money is in piasters.
+import { randomUUID, randomInt } from 'node:crypto';
+import qrcode from 'qrcode-generator';
+import type { Event, EventStore } from '../core/events.ts';
+import { Business, money, text } from '../core/business.ts';
+
+export type Billing = 'monthly' | 'session';
+export type Group = { id: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number };
+export type Student = { id: string; code: string; name: string; phone: string; guardianPhone: string };
+export type Enrollment = { studentId: string; groupId: string; fee: number; from: string; to?: string };
+export type Attendance = { studentId: string; groupId: string; day: string; fee: number };
+export type Payment = { id: string; studentId: string; groupId: string; amount: number; at: number; voided?: boolean };
+
+const cairo = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const dayOf = (at: number) => cairo.format(at); // YYYY-MM-DD
+export const monthOf = (at: number) => dayOf(at).slice(0, 7);
+
+export function monthsBetween(from: string, to: string): number {
+  const [fy, fm] = from.split('-').map(Number);
+  const [ty, tm] = to.split('-').map(Number);
+  return Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
+}
+
+/** Card readers type through the keyboard, which may be switched to Arabic digits. */
+export const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).trim();
+
+export function egyptPhone(value: unknown, label: string, required: boolean): string {
+  const phone = latinDigits(String(value ?? '')).replace(/[\s-]/g, '');
+  if (!phone && !required) return '';
+  if (!/^01\d{9}$/.test(phone)) throw new Error(`${label}: رقم موبايل مصري من 11 رقم`);
+  return phone;
+}
+
+/** Opens WhatsApp with the message ready; the user presses send. No API account needed. */
+export const whatsappLink = (phone: string, message: string) => `https://wa.me/2${phone}?text=${encodeURIComponent(message)}`;
+
+export class Center extends Business {
+  groups = new Map<string, Group>();
+  students = new Map<string, Student>();
+  enrollments: Enrollment[] = [];
+  attendance: Attendance[] = [];
+  payments = new Map<string, Payment>();
+  commands = ['addUser', 'openShift', 'closeShift', 'saveGroup', 'addStudent', 'enroll', 'unenroll', 'attend', 'pay', 'voidPayment'] as const;
+  queries = ['roster', 'findStudents', 'report', 'cards'] as const;
+
+  constructor(store: EventStore) {
+    super(store);
+    this.load();
+  }
+
+  protected applyOwn(e: Event) {
+    const p = e.payload as any;
+    switch (e.type) {
+      case 'group.saved':
+        this.groups.set(p.id, p);
+        break;
+      case 'student.added':
+        this.students.set(p.id, p);
+        break;
+      case 'student.enrolled':
+        this.enrollments.push({ studentId: p.studentId, groupId: p.groupId, fee: p.fee, from: monthOf(e.at) });
+        break;
+      case 'student.unenrolled':
+        this.activeEnrollment(p.studentId, p.groupId)!.to = monthOf(e.at);
+        break;
+      case 'student.attended':
+        this.attendance.push({ studentId: p.studentId, groupId: p.groupId, day: p.day, fee: p.fee });
+        break;
+      case 'fee.paid':
+        this.payments.set(p.id, { id: p.id, studentId: p.studentId, groupId: p.groupId, amount: p.amount, at: e.at });
+        this.shift(p.shiftId).sales += p.amount;
+        break;
+      case 'fee.voided': {
+        const payment = this.payments.get(p.paymentId)!;
+        payment.voided = true;
+        this.shift(p.shiftId).refunds += payment.amount;
+        break;
+      }
+    }
+  }
+
+  private activeEnrollment(studentId: string, groupId: string) {
+    return this.enrollments.find((x) => x.studentId === studentId && x.groupId === groupId && !x.to);
+  }
+  private group(id: string): Group {
+    const group = this.groups.get(id);
+    if (!group) throw new Error('المجموعة مش موجودة');
+    return group;
+  }
+  private student(id: string): Student {
+    const student = this.students.get(id);
+    if (!student) throw new Error('الطالب مش موجود');
+    return student;
+  }
+
+  saveGroup(actor: string, args: { id?: string; name: string; teacher: string; billing: Billing; fee: number; teacherPercent: number }) {
+    this.need(actor, 'owner');
+    if (args.id) this.group(args.id);
+    if (args.billing !== 'monthly' && args.billing !== 'session') throw new Error('نظام الدفع غير صحيح');
+    const teacherPercent = money(args.teacherPercent, 'نسبة المدرس');
+    if (teacherPercent > 100) throw new Error('نسبة المدرس من 0 إلى 100');
+    const id = args.id ?? randomUUID();
+    this.emit('group.saved', { id, name: text(args.name, 'اسم المجموعة'), teacher: text(args.teacher, 'اسم المدرس'), billing: args.billing, fee: money(args.fee, 'السعر'), teacherPercent }, actor);
+    return id;
+  }
+
+  addStudent(actor: string, args: { name: string; phone?: string; guardianPhone: string; code?: string }) {
+    this.need(actor);
+    const taken = new Set([...this.students.values()].map((s) => s.code));
+    let code = latinDigits(String(args.code ?? ''));
+    if (code && !/^\d{4,20}$/.test(code)) throw new Error('كود الكارت أرقام فقط (4 على الأقل)');
+    if (taken.has(code)) throw new Error('الكود ده مع طالب تاني');
+    while (!code || taken.has(code)) code = String(randomInt(10_000_000, 100_000_000));
+    const id = randomUUID();
+    this.emit('student.added', { id, code, name: text(args.name, 'اسم الطالب'), phone: egyptPhone(args.phone, 'موبايل الطالب', false), guardianPhone: egyptPhone(args.guardianPhone, 'موبايل ولي الأمر', true) }, actor);
+    return { id, code };
+  }
+
+  /** The price is fixed per student at enrollment; only the owner can give a different one. */
+  enroll(actor: string, args: { studentId: string; groupId: string; fee?: number }) {
+    this.need(actor);
+    const group = this.group(args.groupId);
+    this.student(args.studentId);
+    if (this.activeEnrollment(args.studentId, group.id)) throw new Error('الطالب مسجل في المجموعة بالفعل');
+    let fee = group.fee;
+    if (args.fee !== undefined && args.fee !== group.fee) {
+      this.need(actor, 'owner');
+      fee = money(args.fee, 'السعر');
+    }
+    this.emit('student.enrolled', { studentId: args.studentId, groupId: group.id, fee }, actor);
+  }
+
+  unenroll(actor: string, args: { studentId: string; groupId: string }) {
+    this.need(actor, 'owner');
+    if (!this.activeEnrollment(args.studentId, args.groupId)) throw new Error('الطالب مش مسجل في المجموعة');
+    this.emit('student.unenrolled', { studentId: args.studentId, groupId: args.groupId }, actor);
+  }
+
+  /** What the student still owes for a group; negative means paid in advance. */
+  balance(studentId: string, groupId: string): number {
+    const month = monthOf(this.store.now());
+    const group = this.group(groupId);
+    const mine = <T extends { studentId: string; groupId: string }>(x: T) => x.studentId === studentId && x.groupId === groupId;
+    const charged =
+      group.billing === 'monthly'
+        ? this.enrollments.filter(mine).reduce((sum, e) => sum + e.fee * monthsBetween(e.from, e.to ?? month), 0)
+        : this.attendance.filter(mine).reduce((sum, a) => sum + a.fee, 0);
+    const paid = [...this.payments.values()].filter((p) => mine(p) && !p.voided).reduce((sum, p) => sum + p.amount, 0);
+    return charged - paid;
+  }
+
+  attend(actor: string, args: { groupId: string; code: string }) {
+    this.need(actor);
+    const group = this.group(args.groupId);
+    const code = latinDigits(String(args.code ?? ''));
+    const student = [...this.students.values()].find((s) => s.code === code);
+    if (!student) throw new Error('الكارت ده مش متسجل');
+    const enrollment = this.activeEnrollment(student.id, group.id);
+    if (!enrollment) throw new Error(`${student.name} مش مسجل في المجموعة دي`);
+    const day = dayOf(this.store.now());
+    if (this.attendance.some((a) => a.studentId === student.id && a.groupId === group.id && a.day === day)) {
+      throw new Error(`${student.name} متسجل حضوره النهارده`);
+    }
+    this.emit('student.attended', { studentId: student.id, groupId: group.id, day, fee: group.billing === 'session' ? enrollment.fee : 0 }, actor);
+    return { name: student.name, due: this.balance(student.id, group.id) };
+  }
+
+  pay(actor: string, args: { studentId: string; groupId: string; amount: number }) {
+    this.need(actor);
+    const shift = this.activeShift();
+    this.student(args.studentId);
+    this.group(args.groupId);
+    if (!this.enrollments.some((e) => e.studentId === args.studentId && e.groupId === args.groupId)) throw new Error('الطالب مش مسجل في المجموعة');
+    const amount = money(args.amount, 'المبلغ');
+    if (amount === 0) throw new Error('المبلغ غير صحيح');
+    const id = randomUUID();
+    this.emit('fee.paid', { id, shiftId: shift.id, studentId: args.studentId, groupId: args.groupId, amount }, actor);
+    return id;
+  }
+
+  voidPayment(actor: string, args: { paymentId: string; reason: string }) {
+    this.need(actor, 'owner');
+    const shift = this.activeShift();
+    const payment = this.payments.get(args.paymentId);
+    if (!payment) throw new Error('الإيصال مش موجود');
+    if (payment.voided) throw new Error('الإيصال ملغي بالفعل');
+    this.emit('fee.voided', { paymentId: payment.id, shiftId: shift.id, reason: text(args.reason, 'السبب') }, actor);
+  }
+
+  /** Today's sheet for a group: who came, who did not, and a ready message for each guardian. */
+  roster(actor: string, args: { groupId: string }) {
+    this.need(actor);
+    const group = this.group(args.groupId);
+    const day = dayOf(this.store.now());
+    const present = new Set(this.attendance.filter((a) => a.groupId === group.id && a.day === day).map((a) => a.studentId));
+    return this.enrollments
+      .filter((e) => e.groupId === group.id && !e.to)
+      .map((e) => {
+        const s = this.student(e.studentId);
+        const came = present.has(s.id);
+        const due = this.balance(s.id, group.id);
+        const absence = `نحيط سيادتكم علمًا بغياب ${s.name} عن حصة ${group.name} يوم ${day}.`;
+        const reminder = `نذكّر سيادتكم بمبلغ ${due / 100} جنيه متأخر على ${s.name} في ${group.name}.`;
+        return {
+          studentId: s.id, name: s.name, present: came, due,
+          absenceLink: came ? null : whatsappLink(s.guardianPhone, absence),
+          dueLink: due > 0 ? whatsappLink(s.guardianPhone, reminder) : null,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }
+
+  findStudents(actor: string, args: { q?: string }) {
+    this.need(actor);
+    const q = latinDigits(String(args.q ?? ''));
+    return [...this.students.values()]
+      .filter((s) => !q || s.name.includes(q) || s.code === q || s.guardianPhone === q)
+      .slice(-30)
+      .reverse()
+      .map((s) => ({
+        ...s,
+        groups: this.enrollments
+          .filter((e) => e.studentId === s.id)
+          .map((e) => ({ groupId: e.groupId, name: this.group(e.groupId).name, active: !e.to, due: this.balance(s.id, e.groupId) }))
+          .filter((g) => g.active || g.due !== 0),
+        payments: [...this.payments.values()]
+          .filter((p) => p.studentId === s.id)
+          .slice(-5)
+          .map((p) => ({ id: p.id, amount: p.amount, day: dayOf(p.at), voided: !!p.voided })),
+      }));
+  }
+
+  /** What was collected in a month per group, and the teacher's share of it. */
+  report(actor: string, args: { month?: string }) {
+    this.need(actor, 'owner');
+    const month = args.month || monthOf(this.store.now());
+    return [...this.groups.values()].map((g) => {
+      const collected = [...this.payments.values()]
+        .filter((p) => p.groupId === g.id && !p.voided && monthOf(p.at) === month)
+        .reduce((sum, p) => sum + p.amount, 0);
+      const teacherShare = Math.floor((collected * g.teacherPercent) / 100);
+      return { group: g.name, teacher: g.teacher, collected, teacherShare, centerShare: collected - teacherShare };
+    });
+  }
+
+  cards(actor: string, args: { groupId: string }) {
+    this.need(actor);
+    this.group(args.groupId);
+    return this.enrollments
+      .filter((e) => e.groupId === args.groupId && !e.to)
+      .map((e) => {
+        const s = this.student(e.studentId);
+        const qr = qrcode(0, 'M');
+        qr.addData(s.code);
+        qr.make();
+        return { name: s.name, code: s.code, svg: qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) };
+      });
+  }
+
+  view(actor: string) {
+    return {
+      ...this.baseView(actor),
+      groups: [...this.groups.values()],
+      studentCount: this.students.size,
+      // Changes whenever anything is recorded, so open lists on other devices reload.
+      version: this.attendance.length + this.payments.size + this.enrollments.length + this.students.size,
+    };
+  }
+}

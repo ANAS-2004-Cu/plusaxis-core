@@ -31,8 +31,8 @@ test('a full shift balances, including orders and a void', () => {
   lounge.order('كاشير', { playId: play, name: 'شاي', price: 1000, qty: 2 });
   clock.t += 30 * 60_000;
   assert.equal(lounge.end('كاشير', { playId: play }), 5000);
-  assert.equal(expectedCash(openShiftOf(lounge.state)!), 15000);
-  assert.throws(() => lounge.voidPlay('كاشير', { playId: play, reason: 'غلط' }), /صاحب المحل/);
+  assert.equal(expectedCash(openShiftOf(lounge)!), 15000);
+  assert.throws(() => lounge.voidPlay('كاشير', { playId: play, reason: 'غلط' }), /صاحب المكان/);
   lounge.voidPlay('صاحب', { playId: play, reason: 'غلط' });
   assert.throws(() => lounge.voidPlay('صاحب', { playId: play, reason: 'تاني' }), /ملغية/);
   assert.equal(lounge.closeShift('كاشير', { countedCash: 9500 }), -500);
@@ -56,7 +56,7 @@ test('guards: no shift, busy station, open sessions, bad amounts', () => {
   assert.throws(() => lounge.closeShift('كاشير', { countedCash: 0 }), /الأجهزة/);
   assert.throws(() => lounge.order('كاشير', { playId: play, name: 'x', price: -5, qty: 1 }), /السعر/);
   assert.throws(() => lounge.order('كاشير', { playId: play, name: 'x', price: 5.5, qty: 1 }), /السعر/);
-  assert.throws(() => lounge.saveStation('كاشير', { name: 'x', ratePerHour: 1 }), /صاحب المحل/);
+  assert.throws(() => lounge.saveStation('كاشير', { name: 'x', ratePerHour: 1 }), /صاحب المكان/);
 });
 
 test('turning the clock back is refused', () => {
@@ -64,7 +64,7 @@ test('turning the clock back is refused', () => {
   lounge.openShift('كاشير', { openingCash: 0 });
   lounge.start('كاشير', { stationId: station });
   clock.t -= 60 * 60_000;
-  const play = [...lounge.state.plays.keys()][0];
+  const play = [...lounge.plays.keys()][0];
   assert.throws(() => lounge.end('كاشير', { playId: play }), ClockError);
 });
 
@@ -75,14 +75,14 @@ test('data survives a restart', () => {
   lounge.start('كاشير', { stationId: station });
   store.db.close();
   const again = new Lounge(new EventStore(path, { siteId: 's1', deviceId: 'hub' }));
-  assert.equal(openShiftOf(again.state)!.openingCash, 700);
-  assert.equal(again.state.plays.size, 1);
+  assert.equal(openShiftOf(again)!.openingCash, 700);
+  assert.equal(again.plays.size, 1);
 });
 
 test('five wrong PINs lock the name for a minute', () => {
   const { lounge } = shop();
   const sessions = new Sessions();
-  const user = lounge.state.users.get('كاشير');
+  const user = lounge.users.get('كاشير');
   for (let i = 0; i < 5; i++) assert.throws(() => sessions.login(user, 'كاشير', '0000', 0), /غلط/);
   assert.throws(() => sessions.login(user, 'كاشير', '5678', 1000), /دقيقة/);
   assert.ok(sessions.login(user, 'كاشير', '5678', 61_000));
