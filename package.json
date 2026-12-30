@@ -1,0 +1,11 @@
+{
+  "name": "plusaxis",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "hub": "node src/hub/main.ts",
+    "cloud": "node src/cloud/main.ts"
+  }
+}

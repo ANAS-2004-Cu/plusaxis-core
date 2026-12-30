@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PlusAxis - المحل</title>
+<style>
+  :root { --bg:#f5f5f4; --card:#fff; --ink:#1c1917; --muted:#6b645f; --line:#e2dfdc; --brand:#c81e2b; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink);
+         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  header, main { max-width:1000px; margin-inline:auto; padding:16px; }
+  header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:16px; margin:24px 0 8px; }
+  .muted { color:var(--muted); }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card.busy { border-color:var(--brand); }
+  .time { font-size:30px; font-variant-numeric:tabular-nums; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  button { font:inherit; min-height:44px; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:inherit; cursor:pointer; }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
+  button:focus-visible, input:focus-visible { outline:3px solid #2563eb; outline-offset:2px; }
+  input { font:inherit; width:100%; min-height:44px; padding:8px; border:1px solid var(--line); border-radius:8px; }
+  label { display:block; margin-top:8px; }
+  dialog { border:0; border-radius:12px; padding:20px; width:min(360px, 100%); }
+  dialog::backdrop { background:rgb(0 0 0 / .45); }
+  @media (max-width:600px) { dialog { margin:auto 0 0; width:100%; max-width:100%; border-radius:16px 16px 0 0; padding-bottom:calc(20px + env(safe-area-inset-bottom)); } }
+  #toast { position:fixed; inset-inline:16px; bottom:calc(16px + env(safe-area-inset-bottom)); background:var(--ink); color:#fff; padding:12px 16px; border-radius:8px; }
+  #toast:empty { display:none; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header><h1>PlusAxis</h1><div id="status" class="muted"></div></header>
+<main id="app"></main>
+<dialog id="sheet"><form method="dialog" id="form"></form></dialog>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let token = sessionStorage.token || '', state, skew = 0, shown = '';
+const egp = (p) => (p / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ج';
+const piasters = (v) => Math.round(Number(v) * 100);
+
+// Text always goes in through textContent, so names typed by users cannot inject HTML.
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids.filter((k) => k !== null && k !== false));
+  return node;
+}
+const btn = (label, onclick, cls = '') => el('button', { type: 'button', textContent: label, onclick, className: cls });
+function toast(msg) { $('toast').textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($('toast').textContent = ''), 4000); }
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { authorization: 'Bearer ' + token, ...(body && { 'content-type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (res.status === 401) { token = sessionStorage.token = ''; shown = ''; start(); }
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+// Success is shown only after the main computer has saved the operation.
+async function cmd(name, args, after) {
+  try { const { result } = await api('/api/cmd', { name, args }); await refresh(); after?.(result); }
+  catch (e) { toast(e.message); }
+}
+
+function ask(title, fields, submit) {
+  const form = $('form');
+  const inputs = fields.map(([label, attrs]) => el('input', { required: true, ...attrs }));
+  form.replaceChildren(
+    el('h2', { textContent: title }),
+    ...fields.map(([label], i) => el('label', {}, label, inputs[i])),
+    el('div', { className: 'row' }, el('button', { textContent: 'تأكيد', className: 'primary' }), btn('رجوع', () => $('sheet').close())),
+  );
+  form.onsubmit = () => submit(...inputs.map((i) => i.value));
+  $('sheet').showModal();
+}
+const moneyField = { type: 'number', min: '0', step: '0.25', inputMode: 'decimal' };
+const pinField = { type: 'password', inputMode: 'numeric', pattern: '\\d{4,8}', autocomplete: 'off' };
+
+async function start() {
+  if (token) return refresh();
+  const { needed } = await api('/api/setup');
+  const name = el('input', { required: true }), pin = el('input', { required: true, ...pinField });
+  $('status').textContent = '';
+  $('app').replaceChildren(el('form', { className: 'card', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        if (needed) await api('/api/setup', { name: name.value, pin: pin.value });
+        token = sessionStorage.token = (await api('/api/login', { name: name.value, pin: pin.value })).token;
+        await refresh();
+      } catch (err) { toast(err.message); }
+    } },
+    el('h2', { textContent: needed ? 'إنشاء حساب صاحب المحل' : 'تسجيل الدخول' }),
+    el('label', {}, 'الاسم', name), el('label', {}, 'الرقم السري', pin),
+    el('div', { className: 'row' }, el('button', { className: 'primary', textContent: 'دخول' }))));
+}
+
+async function refresh() {
+  try { state = await api('/api/state'); } catch (e) { return; }
+  skew = state.now - Date.now();
+  const key = JSON.stringify({ ...state, now: 0 });
+  if (key !== shown) { shown = key; render(); }
+}
+
+function render() {
+  const { me, shift, stations, recent, pending } = state;
+  const owner = me.role === 'owner';
+  $('status').textContent = `${me.name} · ${shift ? 'وردية ' + shift.cashier : 'مفيش وردية'} · ${pending ? pending + ' عملية لسه ما اترفعتش' : 'كله متزامن'}`;
+
+  const bar = el('div', { className: 'row' },
+    !shift && btn('فتح وردية', () => ask('فتح وردية', [['الفلوس اللي في الدرج', moneyField]], (v) => cmd('openShift', { openingCash: piasters(v) })), 'primary'),
+    shift && btn('تقفيل الوردية', () => ask('تقفيل الوردية', [['عدّ الدرج واكتب المبلغ', moneyField]], (v) =>
+      cmd('closeShift', { countedCash: piasters(v) }, (diff) => toast(diff === 0 ? 'الدرج مظبوط' : (diff > 0 ? 'زيادة ' : 'عجز ') + egp(Math.abs(diff)))))),
+    owner && btn('إضافة جهاز', () => ask('جهاز جديد', [['اسم الجهاز', {}], ['سعر الساعة', moneyField]], (n, r) => cmd('saveStation', { name: n, ratePerHour: piasters(r) }))),
+    owner && btn('إضافة كاشير', () => ask('كاشير جديد', [['الاسم', {}], ['الرقم السري', pinField]], (name, pin) => cmd('addUser', { name, pin, role: 'cashier' }))),
+  );
+
+  const cards = stations.map((st) => {
+    const p = st.play;
+    return el('div', { className: 'card' + (p ? ' busy' : '') },
+      el('strong', { textContent: st.name }),
+      el('div', { className: 'muted', textContent: egp(p ? p.ratePerHour : st.ratePerHour) + ' / ساعة' }),
+      el('div', { className: 'time', textContent: p ? '' : 'فاضي' }),
+      p && el('div', { className: 'muted bill' }),
+      el('div', { className: 'row' },
+        !p && btn('ابدأ', () => cmd('start', { stationId: st.id }), 'primary'),
+        p && btn('إنهاء وتحصيل', () => cmd('end', { playId: p.id }, (total) => toast('المطلوب ' + egp(total))), 'primary'),
+        p && btn('طلب', () => ask('طلب على ' + st.name, [['الصنف', {}], ['السعر', moneyField], ['الكمية', { type: 'number', min: '1', value: '1' }]],
+          (name, price, qty) => cmd('order', { playId: p.id, name, price: piasters(price), qty: Number(qty) }))),
+      ));
+  });
+
+  $('app').replaceChildren(
+    bar,
+    shift && shift.expected !== null ? el('p', { className: 'muted', textContent: 'المفروض في الدرج: ' + egp(shift.expected) }) : '',
+    el('h2', { textContent: 'الأجهزة' }),
+    stations.length ? el('div', { className: 'grid' }, ...cards) : el('p', { className: 'muted', textContent: owner ? 'ضيف أول جهاز من الزرار اللي فوق.' : 'مفيش أجهزة لسه.' }),
+    el('h2', { textContent: 'آخر الفواتير' }),
+    el('ul', {}, ...recent.map((r) => el('li', {},
+      el('span', { textContent: `${r.station} · ${egp(r.total)}${r.voided ? ' · ملغية' : ''}` }),
+      owner && !r.voided && btn('إلغاء', () => ask('إلغاء فاتورة', [['السبب', {}]], (reason) => cmd('voidPlay', { playId: r.id, reason })))))),
+  );
+  tick();
+}
+
+// Only the timers change every second; the amount shown is an estimate, the hub computes the real one.
+function tick() {
+  if (!state || !token) return;
+  document.querySelectorAll('.card').forEach((card, i) => {
+    const p = state.stations[i]?.play;
+    if (!p) return;
+    const sec = Math.max(0, Math.floor((Date.now() + skew - p.startedAt) / 1000));
+    const orders = p.orders.reduce((s, o) => s + o.price * o.qty, 0);
+    card.querySelector('.time').textContent = [sec / 3600, (sec / 60) % 60, sec % 60].map((n) => String(Math.floor(n)).padStart(2, '0')).join(':');
+    card.querySelector('.bill').textContent = 'حوالي ' + egp(Math.ceil((Math.ceil(sec / 60) * p.ratePerHour) / 60) + orders);
+  });
+}
+setInterval(tick, 1000);
+setInterval(() => token && !$('sheet').open && refresh(), 3000);
+start();
+</script>
+</body>
+</html>
