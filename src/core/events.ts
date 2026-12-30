@@ -92,6 +92,10 @@ export class EventStore {
       .run(e.id, e.siteId, e.deviceId, e.seq, e.at, e.actor, e.type, JSON.stringify(e.payload), synced);
   }
 
+  count(): number {
+    return (this.db.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n;
+  }
+
   all(): Event[] {
     return this.db.prepare('SELECT * FROM events ORDER BY n').all().map(toEvent);
   }

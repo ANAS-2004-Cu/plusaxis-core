@@ -175,7 +175,7 @@ async function render() {
   if (!tabs.some((t) => t.id === tab)) tab = tabs[0].id;
   const mine = ++turn;
   const current = tabs.find((t) => t.id === tab);
-  const content = [await current.show()].flat(2);
+  const content = [await current.show()].flat(Infinity);
   if (mine !== turn) return; // a newer render started while this one was loading
   $('title').textContent = state.settings?.shopName || state.settings?.centerName || product.title;
   $('status').textContent = [state.me.name, state.shift ? 'وردية ' + state.shift.cashier : product.noDrawer ? '' : 'مفيش وردية',
@@ -187,3 +187,104 @@ async function render() {
 }
 
 setInterval(() => token && !$('dlg').open && refresh(), 3000);
+
+// ---- Screens shared by the products that sell stock ----
+let basket = [], itemSearch = '';
+
+const itemFields = (i = {}, pharmacy) => [
+  { name: 'name', label: 'اسم الصنف', value: i.name }, { name: 'barcode', label: 'الباركود', value: i.barcode, optional: true },
+  { name: 'unit', label: 'الوحدة (قطعة، علبة، جرام)', value: i.unit ?? 'قطعة' }, { name: 'price', label: 'سعر البيع', type: 'money', value: i.price ?? 0 },
+  { name: 'min', label: 'نبهني لما يوصل لـ', type: 'number', value: i.min ?? 0 },
+  ...(pharmacy ? [{ name: 'ingredient', label: 'المادة الفعالة (للبدائل)', value: i.ingredient, optional: true }] : [])];
+
+/** A search box that also takes a barcode reader: it types the code and presses Enter. */
+function searchBox(onEnter) {
+  const box = el('input', { id: 'search', value: itemSearch, placeholder: 'باركود أو اسم الصنف', ariaLabel: 'بحث' });
+  return el('form', { onsubmit: async (e) => { e.preventDefault(); itemSearch = box.value; await onEnter?.(); box.blur(); render(); } }, box);
+}
+
+function addToBasket(item) {
+  const line = basket.find((l) => l.itemId === item.id);
+  if (line) line.qty += 1; else basket.push({ itemId: item.id, name: item.name, price: item.price, qty: 1 });
+}
+
+function checkout() {
+  const total = basket.reduce((s, l) => s + l.price * l.qty, 0);
+  ask('تحصيل ' + egp(total), [{ name: 'discount', label: 'خصم (جنيه)', type: 'money', value: 0 }, { name: 'credit', label: 'آجل', type: 'checkbox' },
+    { name: 'customer', label: 'اسم العميل', optional: true }, { name: 'print', label: 'اطبع إيصال', type: 'checkbox' }],
+    ({ print: wanted, ...v }) => cmd('sell', { ...v, lines: basket.map(({ itemId, qty }) => ({ itemId, qty })) }, (r) => {
+      basket = []; render(); toast('اتباع بـ ' + egp(r.total));
+      if (wanted) receipt(state.settings.shopName, r.lines, r.total);
+    }));
+}
+
+async function sellTab(extra) {
+  const found = await query('findItems', { q: itemSearch });
+  const total = basket.reduce((s, l) => s + l.price * l.qty, 0);
+  return [
+    searchBox(async () => {
+      const hits = await query('findItems', { q: itemSearch });
+      if (hits.length === 1) { addToBasket(hits[0]); itemSearch = ''; }
+    }),
+    basket.length > 0 && card(title('الفاتورة: ' + egp(total)),
+      list(basket, (l) => [`${l.name} × ${l.qty} = ${egp(l.price * l.qty)}`,
+        btn('−', () => { l.qty -= 1; if (!l.qty) basket = basket.filter((x) => x !== l); render(); }), btn('+', () => { l.qty += 1; render(); })]),
+      row(btn('تحصيل', checkout, 'primary'), btn('مسح', () => { basket = []; render(); }))),
+    list(found, (i) => [`${i.name} · ${egp(i.price)} · الرصيد ${i.qty}`, btn('أضف', () => { addToBasket(i); render(); }), extra?.(i)], 'مفيش أصناف. ضيفها من تبويب المخزون.'),
+  ];
+}
+
+async function stockTab({ pharmacy, sellable = true } = {}) {
+  const found = await query('findItems', { q: itemSearch });
+  const receive = (i) => ask('وارد: ' + i.name, [{ name: 'qty', label: 'الكمية', type: 'number' }, { name: 'cost', label: 'سعر شراء الوحدة', type: 'money' },
+    { name: 'expiry', label: 'الصلاحية', type: 'date', optional: true }, { name: 'supplier', label: 'المورد', optional: true },
+    { name: 'paid', label: 'اتدفع من الدرج', type: 'checkbox' }], (v) => cmd('receive', { itemId: i.id, ...v }, () => toast('اتسجل')));
+  const importSheet = () => ask('استيراد أصناف', [{ name: 'data', label: 'انسخ من Excel: الاسم، الباركود، الوحدة، سعر البيع، التكلفة، الكمية، الصلاحية (2027-12-31)' + (pharmacy ? '، المادة الفعالة' : ''), type: 'area' }],
+    (v) => cmd('importItems', { rows: parseTable(v.data) }, (r) => toast(`اتضاف ${r.added}` + (r.errors.length ? ` · ${r.errors[0]} (${r.errors.length} خطأ)` : ''))));
+  return [
+    isOwner() && row(btn('صنف جديد', () => ask('صنف جديد', itemFields({}, pharmacy), (v) => cmd('saveItem', v)), 'primary'), btn('استيراد من Excel', importSheet),
+      btn('تنزيل الأرصدة', () => downloadCsv('المخزون', [['الصنف', 'الباركود', 'الرصيد', 'الوحدة', 'سعر البيع', 'أقرب صلاحية'], ...found.map((i) => [i.name, i.barcode, i.qty, i.unit, sellable ? i.price / 100 : '', i.expiry])]))),
+    searchBox(),
+    list(found, (i) => [
+      [el('strong', { textContent: i.name }), el('div', { className: 'muted', textContent: [`الرصيد ${i.qty} ${i.unit}`, i.expiry && 'أقرب صلاحية ' + i.expiry].filter(Boolean).join(' · ') })],
+      btn('وارد', () => receive(i)),
+      btn('صرف', () => ask('صرف: ' + i.name, [{ name: 'qty', label: 'الكمية', type: 'number' }, { name: 'why', label: 'لمين أو ليه' }], (v) => cmd('issue', { itemId: i.id, ...v }, () => toast('اتصرف')))),
+      isOwner() && btn('جرد', () => ask('جرد: ' + i.name, [{ name: 'counted', label: 'العدد الموجود فعلًا', type: 'number' }], (v) => cmd('recount', { itemId: i.id, ...v }, (d) => toast(d === 0 ? 'مظبوط' : 'الفرق ' + d)))),
+      isOwner() && btn('تعديل', () => ask(i.name, itemFields(i, pharmacy), (v) => cmd('saveItem', { id: i.id, ...v })))]),
+  ];
+}
+
+async function alertsTab() {
+  const a = await query('alerts');
+  return [title('نواقص'), list(a.low, (i) => `${i.name}: فاضل ${i.qty} ${i.unit} (الحد ${i.min})`, 'مفيش نواقص.'),
+    a.low.length > 0 && row(btn('تنزيل طلبية', () => downloadCsv('النواقص', [['الصنف', 'الرصيد', 'الحد', 'الوحدة'], ...a.low.map((i) => [i.name, i.qty, i.min, i.unit])]))),
+    title('صلاحيات قربت'), list(a.expiring, (i) => `${i.name}: ${i.qty} · ${i.expired ? 'منتهي ' : 'ينتهي '}${i.expiry}`, 'مفيش.')];
+}
+
+async function invoicesTab() {
+  const [h, owing] = [await query('history'), await query('customers')];
+  return [title('آخر الفواتير'),
+    list(h.sales, (s) => [`${egp(s.total)}${s.credit ? ' · آجل ' + s.customer : ''}${s.returned ? ' · مرتجع' : ''}`,
+      btn('طباعة', () => receipt(state.settings.shopName, s.lines, s.total)),
+      isOwner() && !s.returned && btn('مرتجع', () => confirmThen('إرجاع الفاتورة ' + egp(s.total), () => cmd('returnSale', { saleId: s.id })))], 'مفيش فواتير.'),
+    title('الآجل'),
+    list(owing, (c) => [`${c.name}: ${egp(c.owed)}`, btn('تحصيل', () => ask('تحصيل من ' + c.name, [{ name: 'amount', label: 'المبلغ', type: 'money', value: c.owed }], (v) => cmd('collect', { customer: c.name, ...v })))], 'مفيش آجل.'),
+    title('حركة المخزن'), list(h.moves, (m) => `${m.name}: ${m.qty > 0 ? '+' : ''}${m.qty} · ${m.why} · ${m.actor}`)];
+}
+
+let range = {};
+async function reportsTab() {
+  const r = await query('report', range);
+  const pick = (name, label) => { const i = el('input', { type: 'date', value: r[name], onchange: () => { range = { ...range, [name]: i.value }; render(); } }); return el('label', {}, label, i); };
+  const rows = [['عدد الفواتير', r.invoices], ['المبيعات', egp(r.total)], ['تكلفة البضاعة', egp(r.cost)], ['الربح', egp(r.profit)], ['قيمة المخزون', egp(r.stockValue)]];
+  return [row(pick('from', 'من'), pick('to', 'إلى')), list(rows, ([k, v]) => [k, el('strong', { textContent: v })]),
+    title('الأكثر مبيعًا'), list(r.top, ([n, q]) => `${n}: ${q}`),
+    row(btn('تنزيل Excel', () => downloadCsv(`تقرير-${r.from}-${r.to}`, [...rows, [], ['الصنف', 'الكمية'], ...r.top])))];
+}
+
+function retailSettings(extra = []) {
+  const s = state.settings;
+  const f = (name, label, type) => ({ name, label, type, value: s[name] });
+  return settingsForm([f('shopName', 'اسم المكان'), f('allowNegative', 'اسمح بالبيع لو الرصيد صفر', 'checkbox'), f('expiryWarningDays', 'نبهني قبل الصلاحية بكام يوم', 'number'),
+    f('maxCashierDiscountPercent', 'أقصى خصم للموظف %', 'number'), ...extra.map(([n, l, t]) => f(n, l, t))]);
+}

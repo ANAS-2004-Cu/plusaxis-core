@@ -379,7 +379,7 @@ export class Center extends Business {
       settings: this.settings,
       studentCount: this.students.size,
       // Changes whenever anything is recorded, so open lists on other devices reload.
-      version: this.store.all().length,
+      version: this.store.count(),
     };
   }
 }
